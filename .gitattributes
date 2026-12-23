@@ -1,0 +1,11 @@
+* text=auto
+*.bat text eol=crlf
+*.sh text eol=lf
+gradlew text eol=lf
+*.yml text eol=lf
+*.kts text eol=lf
+*.so binary
+*.mp3 binary
+*.m4a binary
+*.png binary
+*.jar binary

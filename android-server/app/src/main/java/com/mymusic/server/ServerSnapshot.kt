@@ -1,0 +1,74 @@
+package com.mymusic.server
+
+import org.json.JSONObject
+
+/** Parsed view of the JSON snapshot returned by the Rust server. */
+data class ServerSnapshot(
+    val phase: String = "stopped",
+    val status: String = "stopped",
+    val running: Boolean = false,
+    val scanning: Boolean = false,
+    val error: String? = null,
+    val folder: String? = null,
+    val port: Int = 8080,
+    val host: String? = null,
+    val hostKind: String = "none",
+    val url: String? = null,
+    val lanIp: String? = null,
+    val tailscaleIp: String? = null,
+    val pairingCode: String = "",
+    val pairingUri: String? = null,
+    val qrWidth: Int = 0,
+    val qrModules: String = "",
+    val paired: Boolean = false,
+    val pairedDevice: String? = null,
+    val songCount: Int = 0,
+    val skippedCount: Int = 0,
+    val libraryVersion: Long = 0,
+    val lockoutSeconds: Long = 0,
+    val activeStreams: Int = 0,
+) {
+    val isError: Boolean get() = phase == "error"
+
+    companion object {
+        /** Parse a snapshot; malformed/empty input yields the stopped defaults. */
+        fun parse(json: String): ServerSnapshot {
+            return runCatching {
+                val root = JSONObject(json)
+                val width = root.optInt("qr_width", 0).coerceAtLeast(0)
+                val modules = root.optString("qr_modules", "")
+                val validQr = width > 0 && modules.length == width * width
+                ServerSnapshot(
+                    phase = root.optString("phase", "stopped").ifEmpty { "stopped" },
+                    status = root.optString("status", "stopped").ifEmpty { "stopped" },
+                    running = root.optBoolean("running", false),
+                    scanning = root.optBoolean("scanning", false),
+                    error = root.nullableString("error"),
+                    folder = root.nullableString("folder"),
+                    port = root.optInt("port", 8080).let { if (it in 1..65535) it else 8080 },
+                    host = root.nullableString("host"),
+                    hostKind = root.optString("host_kind", "none").ifEmpty { "none" },
+                    url = root.nullableString("url"),
+                    lanIp = root.nullableString("lan_ip"),
+                    tailscaleIp = root.nullableString("tailscale_ip"),
+                    pairingCode = root.optString("pairing_code", ""),
+                    pairingUri = root.nullableString("pairing_uri"),
+                    qrWidth = if (validQr) width else 0,
+                    qrModules = if (validQr) modules else "",
+                    paired = root.optBoolean("paired", false),
+                    pairedDevice = root.nullableString("paired_device"),
+                    songCount = root.optInt("song_count", 0).coerceAtLeast(0),
+                    skippedCount = root.optInt("skipped_count", 0).coerceAtLeast(0),
+                    libraryVersion = root.optLong("library_version", 0),
+                    lockoutSeconds = root.optLong("lockout_seconds", 0),
+                    activeStreams = root.optInt("active_streams", 0).coerceAtLeast(0),
+                )
+            }.getOrElse { ServerSnapshot() }
+        }
+
+        private fun JSONObject.nullableString(key: String): String? {
+            if (!has(key) || isNull(key)) return null
+            return optString(key, "").takeIf { it.isNotEmpty() && it != "null" }
+        }
+    }
+}

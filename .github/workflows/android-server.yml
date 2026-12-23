@@ -1,0 +1,120 @@
+name: Android Server
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-server-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust-tests:
+    name: Rust tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run Rust tests
+        run: cargo test --locked
+
+  android:
+    name: Android tests and APK
+    runs-on: ubuntu-latest
+    env:
+      # Signing secrets are optional. When HOMETUNES_KEYSTORE_BASE64 is absent
+      # the debug APK is built and uploaded instead of a release APK.
+      HOMETUNES_KEYSTORE_BASE64: ${{ secrets.HOMETUNES_KEYSTORE_BASE64 }}
+      HOMETUNES_KEYSTORE_PASSWORD: ${{ secrets.HOMETUNES_KEYSTORE_PASSWORD }}
+      HOMETUNES_KEY_ALIAS: ${{ secrets.HOMETUNES_KEY_ALIAS }}
+      HOMETUNES_KEY_PASSWORD: ${{ secrets.HOMETUNES_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "platform-tools" \
+            "ndk;27.2.12479018"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --version 4.1.2 --locked
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Rust Android libraries with cargo-ndk
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.2.12479018
+        run: |
+          cargo ndk \
+            -t arm64-v8a \
+            -t armeabi-v7a \
+            -o android-server/app/src/main/jniLibs \
+            build --release --lib
+
+      - name: Run Android unit tests
+        working-directory: android-server
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest --no-daemon -PskipRustBuild=true
+
+      - name: Build signed release APK when signing secrets exist, otherwise debug APK
+        working-directory: android-server
+        shell: bash
+        run: |
+          chmod +x gradlew
+          if [ -n "$HOMETUNES_KEYSTORE_BASE64" ]; then
+            echo "Signing secrets found: building signed release APK."
+            KEYSTORE_PATH="$RUNNER_TEMP/hometunes-release.jks"
+            printf '%s' "$HOMETUNES_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+            export HOMETUNES_KEYSTORE="$KEYSTORE_PATH"
+            ./gradlew assembleRelease --no-daemon -PskipRustBuild=true
+            cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/HomeTunesServer-release.apk"
+            echo "APK_PATH=$RUNNER_TEMP/HomeTunesServer-release.apk" >> "$GITHUB_ENV"
+            echo "APK_NAME=HomeTunesServer-release.apk" >> "$GITHUB_ENV"
+          else
+            echo "No signing secrets: building debug APK."
+            ./gradlew assembleDebug --no-daemon -PskipRustBuild=true
+            cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/HomeTunesServer-debug.apk"
+            echo "APK_PATH=$RUNNER_TEMP/HomeTunesServer-debug.apk" >> "$GITHUB_ENV"
+            echo "APK_NAME=HomeTunesServer-debug.apk" >> "$GITHUB_ENV"
+          fi
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.APK_NAME }}
+          path: ${{ env.APK_PATH }}
+          if-no-files-found: error

@@ -1,0 +1,20 @@
+# Rust
+/target/
+
+# Android / Gradle
+android-server/.gradle/
+android-server/.kotlin/
+android-server/build/
+android-server/app/build/
+android-server/local.properties
+android-server/app/src/main/jniLibs/
+android-server/app/release/
+*.apk
+*.aab
+
+# Signing material must never be committed
+*.jks
+*.keystore
+keystore.properties
+*.p12
+*.pfx
