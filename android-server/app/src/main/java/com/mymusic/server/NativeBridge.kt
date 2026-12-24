@@ -1,7 +1,7 @@
 package com.mymusic.server
 
 /**
- * JNI surface of the shared Rust server library (`libhometunes_server.so`).
+ * JNI surface of the shared Rust server library (`libmymusic_server.so`).
  *
  * The heavy lifting lives in the Rust `mobile` module and the existing
  * `core` / `api` / `pairing` / `library` modules, so Android and Windows share
@@ -9,7 +9,7 @@ package com.mymusic.server
  */
 object NativeBridge {
     init {
-        System.loadLibrary("hometunes_server")
+        System.loadLibrary("mymusic_server")
     }
 
     @JvmStatic

@@ -1,7 +1,7 @@
-//! HomeTunes mobile server library.
+//! MyMusicServer mobile server library.
 //!
 //! This is the standalone Android server repository. It carries the same Rust
-//! server modules as the HomeTunes laptop server (`api`, `core`, `library`,
+//! server modules as the MyMusicServer laptop server (`api`, `core`, `library`,
 //! `model`, `net`, `pairing`, `settings`), without the Windows-only desktop
 //! window, built-in Tailscale sidecar, or Windows binary.
 //!

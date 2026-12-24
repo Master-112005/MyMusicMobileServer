@@ -2,7 +2,7 @@ package com.mymusic.server
 
 import android.app.Application
 
-class HomeTunesApp : Application() {
+class MyMusicApp : Application() {
     override fun onCreate() {
         super.onCreate()
         ServerService.ensureChannel(this)

@@ -1,16 +1,16 @@
-# HomeTunes Mobile Server (Android)
+# MyMusicServer for Android
 
 A standalone Android app (Kotlin + Jetpack Compose) that turns an old Android
-phone into the HomeTunes music server for the **MyMusic** phone app. It reuses
-the same Rust server modules as the laptop server (HTTP API, pairing rules,
-library scanner, Range streaming, cover thumbnails) through a JNI bridge built
-with `cargo-ndk`.
+phone into the **MyMusicServer** music server for the **MyMusic** phone app.
+It reuses the same Rust server modules as the MyMusicServer laptop app (HTTP
+API, pairing rules, library scanner, Range streaming, cover thumbnails)
+through a JNI bridge built with `cargo-ndk`.
 
-The Windows laptop server in `../MyMusicLaptopServer` is left untouched and
-separate. This repository contains its own copy of the platform-neutral Rust
-server modules plus the Android lifecycle layer; the Windows-only desktop
-window (`eframe`), file dialogs (`rfd`), built-in Tailscale sidecar and
-`HomeTunes.exe` binary are not part of it.
+The separate `MyMusicLaptopServer` repository is left untouched. This
+repository contains its own copy of the platform-neutral Rust server modules
+plus the Android lifecycle layer; the Windows-only desktop window (`eframe`),
+file dialogs (`rfd`), built-in Tailscale sidecar and `MyMusicServer.exe` binary are
+not part of it.
 
 ```
 MyMusicMobileServer/
@@ -18,8 +18,10 @@ MyMusicMobileServer/
 ├─ tests/                           Rust API, library and mobile-bridge tests
 ├─ android-server/                  Gradle project: Compose UI, service, JNI
 │  └─ app/src/main/java/com/mymusic/server/
-│     ├─ NativeBridge.kt            JNI declarations
-│     ├─ HomeTunesScreen.kt         dark Compose UI (folder, status, QR, code)
+│     ├─ NativeBridge.kt            JNI declarations (libmymusic_server.so)
+│     ├─ MainActivity.kt            black-glass palette/theme + entry point
+│     ├─ MyMusicServerScreen.kt     Compose UI (setup, pair, home views)
+│     ├─ MyMusicApp.kt              application setup
 │     ├─ ServerService.kt           foreground service + wake/Wi-Fi locks
 │     ├─ NetworkAddresses.kt        Wi-Fi / Tailscale address detection
 │     ├─ FolderPaths.kt             SAF folder -> real filesystem path
@@ -36,19 +38,37 @@ MyMusicMobileServer/
   `GET /api/v1/songs`, `GET /api/v1/search?q=`,
   `GET /api/v1/songs/{id}/cover?key=...` (also `&size=...`),
   `GET /api/v1/songs/{id}/stream?key=...` (Range / 206 / 416).
+- Reports `"MyMusicServer"` from `GET /api/v1/status` and in the app name.
 - Shows a 6-digit pairing code, a QR code and the deep link
-  `hometunes://pair?host=...&port=...&code=...`.
+  `hometunes://pair?host=...&port=...&code=...`. The `hometunes://` URI scheme
+  is kept as a protocol contract with existing MyMusic clients.
 - Enforces the one-phone rule, key hashing, 5-attempt lockout/code rotation
   and immediate key revocation on **Remove phone**.
 - Prefers the Tailscale `100.64.0.0/10` address when Tailscale is active on the
   phone, otherwise the home Wi-Fi address. Listeners follow network changes
-  while the server is running.
+  while the server is running. There is no built-in Tailscale sidecar; the
+  Android Tailscale app provides the VPN interface.
 - Runs in a foreground service with a partial wake lock and a high-performance
   Wi-Fi lock, keeps the server state in its notification, offers an optional
   **Start after reboot** switch and guides the user to disable battery
   optimisation.
-- Uses a simple dark Compose UI: choose folder, Start/Stop, status, address,
-  code, QR, song count, paired phone and Remove phone.
+
+## Interface
+
+The Compose UI follows the MyMusicServer desktop black-glass design and adapts
+it to a phone:
+
+- **Setup** (stopped): music folder card, network/Tailscale status with the
+  server address and copy button, port editor, runtime-permission and
+  background/startup cards, **Start server** and **Refresh network**.
+- **Pair** (running, no phone paired): QR card (or a pairing-unavailable hint),
+  large 6-digit code with copy button, lockout countdown/progress, phone
+  waiting card and **Stop server**.
+- **Home** (running, phone paired): connected-phone card with avatar and
+  remove confirmation, song count, **Rescan**, folder path, skipped-file hint
+  and **Stop server**.
+- Shared error banner with dismiss, toasts for copy/save/remove/stop actions,
+  and a dark modal for removing the paired phone.
 
 ## Requirements
 
@@ -91,7 +111,7 @@ The app builds both `arm64-v8a` and `armeabi-v7a` native libraries.
    folder.
 
 4. Build the APK. Gradle automatically runs `cargo ndk` and copies
-   `libhometunes_server.so` for both ABIs into `app/src/main/jniLibs/`:
+   `libmymusic_server.so` for both ABIs into `app/src/main/jniLibs/`:
 
    ```bash
    cd android-server
@@ -107,7 +127,7 @@ The app builds both `arm64-v8a` and `armeabi-v7a` native libraries.
    ```bash
    cargo ndk -t arm64-v8a -t armeabi-v7a \
      -o android-server/app/src/main/jniLibs \
-     build --release --lib
+     build --release --lib --locked
    cd android-server
    ./gradlew assembleDebug -PskipRustBuild=true
    ```
@@ -127,25 +147,29 @@ The app builds both `arm64-v8a` and `armeabi-v7a` native libraries.
 
 ## Using the app
 
-1. Open **HomeTunes Server**. Allow music access (`READ_MEDIA_AUDIO` on Android
-   13+, `READ_EXTERNAL_STORAGE` on Android 10–12) and notifications. The app
+1. Open **MyMusicServer**. Allow music access (`READ_MEDIA_AUDIO` on Android
+   13+, `READ_EXTERNAL_STORAGE` on Android 10-12) and notifications. The app
    also asks to run without battery optimisation; allowing it prevents Android
    from cutting off the server while the screen is off.
-2. **Choose folder** opens Android's folder picker. Pick the top folder of your
-   music on internal storage or an SD card. The app converts the SAF tree to a
-   real path (`/storage/emulated/0/Music`, `/storage/1A2B-3C4D/Music`, …) and
-   passes it to the Rust scanner. Cloud-only document providers have no real
-   path and are rejected with a message.
+2. **Choose a music folder** opens Android's folder picker. Pick the top folder
+   of your music on internal storage or an SD card. The app converts the SAF
+   tree to a real path (`/storage/emulated/0/Music`,
+   `/storage/1A2B-3C4D/Music`, ...) and passes it to the Rust scanner.
+   Cloud-only document providers have no real path and are rejected with a
+   message.
 3. Press **Start server**. The foreground notification shows the address, code
-   and song count.
+   and song count. While no phone is paired, the Pair view shows the QR code,
+   the 6-digit code and any lockout countdown.
 4. On the phone running **MyMusic**, scan the QR code or enter the 6-digit code
    to pair. The server listens on the Wi-Fi address and, when Tailscale is
    active on the server phone, advertises the `100.x` Tailscale address so
    playback works away from home. If Tailscale is active, the home Wi-Fi
-   address is still bound and shown as a secondary note.
-5. **Rescan** picks up songs added while the server is running. **Remove phone**
-   revokes the paired key immediately and rotates the pairing code. **Stop
-   server** closes the listeners and stops the foreground service.
+   address is still bound.
+5. Once paired, the Home view shows the connected phone, song count and folder
+   path. **Rescan** picks up songs added while the server is running.
+   **Remove phone** asks for confirmation, revokes the paired key immediately
+   and rotates the pairing code. **Stop server** closes the listeners and stops
+   the foreground service.
 6. Optional: enable **Start after reboot**. After a phone restart (once
    unlocked) the boot receiver starts the server with the saved folder and
    port, if a folder was previously chosen.
@@ -162,24 +186,47 @@ Notes:
 - Settings and pairing state are stored in the app's private files directory
   (`settings.json`); only the key hash is saved, never the raw key.
 
-## Signing and GitHub Actions
+## Versioning, signing and GitHub Actions
 
-The workflow `.github/workflows/android-server.yml` runs on every push and on
-manual **Run workflow**:
+`android-server/app/build.gradle.kts` defines the version as two top-level
+values that the workflow reads and validates:
 
-1. runs `cargo test --locked` on Ubuntu;
-2. installs JDK 21, Android SDK/NDK and Rust Android targets;
-3. builds both native libraries with `cargo-ndk`;
-4. runs `./gradlew testDebugUnitTest`;
-5. builds and uploads an APK artifact:
-   - if the signing secrets below exist: a **signed release APK**
-     (`HomeTunesServer-release.apk`);
-   - otherwise: a **debug APK** (`HomeTunesServer-debug.apk`).
+```kotlin
+val appVersionName = "1.3.0"
+val appVersionCode = 10300
+```
 
-### Optional release-signing secrets
+`appVersionCode` must equal `major * 10000 + minor * 100 + patch`. Bump both
+values to publish a new release; the tag is `v<appVersionName>`.
 
-Add these under **Settings → Secrets and variables → Actions** in the GitHub
-repository:
+The workflow `.github/workflows/android-server.yml` runs on every push, pull
+request and manual **Run workflow**:
+
+1. runs `cargo test --locked` in the `rust-tests` job;
+2. checks source encoding, reads and validates the app version;
+3. installs JDK 21, the Android SDK/NDK and Rust Android targets;
+4. builds both native libraries with `cargo-ndk`, including `--locked`;
+5. runs `./gradlew testDebugUnitTest`;
+6. decodes the signing keystore when `HOMETUNES_KEYSTORE_BASE64` exists and
+   builds a signed release APK; otherwise it builds a debug APK, marks it as
+   unsigned and does not publish a release;
+7. verifies a signed APK with `apksigner verify --verbose --print-certs`;
+8. packages the APK and, for signed builds, `update.json` and
+   `SHA256SUMS.txt`:
+   - signed: `dist/MyMusicServer-<version>.apk`, `dist/update.json`,
+     `dist/SHA256SUMS.txt`;
+   - fallback: `dist/MyMusicServer-<version>-debug.apk`;
+9. uploads `dist/` as the `MyMusicServer-<version>-apk` artifact;
+10. on the repository's **default branch** only, when the build is signed and
+    not a pull request, creates a GitHub release tagged `v<version>` with the
+    APK, `update.json` and `SHA256SUMS.txt`. If that tag already exists, the
+    step records a note and skips publishing instead of overwriting it.
+
+### Release-signing secrets
+
+Add these under **Settings -> Secrets and variables -> Actions** in the GitHub
+repository. The secret names keep the legacy `HOMETUNES_` prefix so existing
+repository configuration continues to work; they are not user-facing.
 
 | Secret | Meaning |
 | --- | --- |
@@ -189,32 +236,34 @@ repository:
 | `HOMETUNES_KEY_PASSWORD` | Key password |
 
 Create a keystore locally and encode it (never commit the keystore or
-passwords — they are in `.gitignore`):
+passwords - they are in `.gitignore`):
 
 ```bash
-keytool -genkeypair -v -keystore hometunes-release.jks \
-  -alias hometunes -keyalg RSA -keysize 2048 -validity 10000
-base64 -w0 hometunes-release.jks > hometunes-release.jks.b64
+keytool -genkeypair -v -keystore mymusic-server-release.jks \
+  -alias mymusicserver -keyalg RSA -keysize 2048 -validity 10000
+base64 -w0 mymusic-server-release.jks > mymusic-server-release.jks.b64
 ```
 
 PowerShell equivalent for the base64 step:
 
 ```powershell
-[Convert]::ToBase64String([IO.File]::ReadAllBytes("hometunes-release.jks")) > hometunes-release.jks.b64
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("mymusic-server-release.jks")) |
+  Set-Content -Encoding ascii mymusic-server-release.jks.b64
 ```
 
-Paste the single-line contents of `hometunes-release.jks.b64` into
-`HOMETUNES_KEYSTORE_BASE64`. The workflow decodes it into `$RUNNER_TEMP`
-outside the checkout, builds `assembleRelease` with `HOMETUNES_KEYSTORE`
-pointing at that temporary file, and uploads the signed APK. Without the
-secrets it builds `assembleDebug` instead and never needs a keystore.
+Paste the single-line contents of `mymusic-server-release.jks.b64` into
+`HOMETUNES_KEYSTORE_BASE64` and set the other three secrets to match. The
+workflow decodes the keystore into `$RUNNER_TEMP` outside the checkout and
+removes nothing from the repository. The Gradle script reads the file path
+from `HOMETUNES_KEYSTORE` and the passwords/alias from the other environment
+variables.
 
 To build a signed release locally (optional):
 
 ```bash
-export HOMETUNES_KEYSTORE=/absolute/path/to/hometunes-release.jks
+export HOMETUNES_KEYSTORE=/absolute/path/to/mymusic-server-release.jks
 export HOMETUNES_KEYSTORE_PASSWORD=...
-export HOMETUNES_KEY_ALIAS=hometunes
+export HOMETUNES_KEY_ALIAS=mymusicserver
 export HOMETUNES_KEY_PASSWORD=...
 cd android-server
 ./gradlew assembleRelease
@@ -228,28 +277,37 @@ Do not commit keystores, `.b64` files or passwords.
 Tested locally on Windows (Rust 1.100.1, NDK 27.2.12479018, cargo-ndk 4.1.2,
 JDK 21, Gradle 8.11.1):
 
-- `cargo test`: **56 tests passed** — 22 unit tests, 18 API integration tests,
+- `cargo test`: **56 tests passed** - 22 unit tests, 18 API integration tests,
   13 library tests (including the Windows junction test) and 3 mobile-bridge
   integration tests exercising pairing, `?key=` stream/cover links, Range
   requests, rescan, network changes, Tailscale preference, settings restore and
-  Remove phone.
-- `cargo ndk -t arm64-v8a -t armeabi-v7a ... build --release --lib`: builds
-  `libhometunes_server.so` for both ABIs; all nine
+  Remove phone. The mobile bridge test expects the `"MyMusicServer"` server
+  name and the unchanged `hometunes://` pairing URI.
+- `cargo ndk -t arm64-v8a -t armeabi-v7a ... build --release --lib` builds
+  `libmymusic_server.so` for both ABIs; all nine
   `Java_com_mymusic_server_NativeBridge_*` JNI symbols are exported.
 - `./gradlew testDebugUnitTest assembleDebug`: **13 Android unit tests passed**
   (address selection, SAF path mapping, snapshot parsing/status text) and the
-  debug APK was assembled with both native libraries packaged.
-- `assembleRelease` was verified locally with a temporary throwaway keystore
-  (signed APK produced, `apksigner verify` succeeded). The throwaway keystore
-  was deleted afterwards; no signing material is in this repository.
+  debug APK was assembled with both native libraries packaged and app label
+  `MyMusicServer` (version `1.3.0`, code `10300`).
+- The Compose UI was compiled for debug and release with the new
+  `MyMusicServer` theme, three-view flow and black-glass palette.
+- A signed `assembleRelease` was verified locally with a throwaway keystore:
+  `apksigner verify --verbose --print-certs` reported a valid APK Signature
+  Scheme v2 signature and the APK packaged `libmymusic_server.so` for both
+  ABIs. The throwaway keystore was deleted; release artifacts in `build/` are
+  not signed for publication.
 
 Not tested here (no Android device/emulator was available):
 
-- Installing/launching the APK on a physical phone, the actual SAF folder
-  picker results on Android 10–15, runtime permission dialogs, foreground
+- Installing/launching the APK on a physical phone, visually verifying the new
+  black-glass Compose layout across screen sizes/insets, the actual SAF folder
+  picker results on Android 10-15, runtime permission dialogs, foreground
   service notification/locks, battery-optimisation intent, real Tailscale
   `tun0` detection, real streaming playback from the MyMusic app, and
   auto-start after reboot.
 - The GitHub Actions workflow itself was not executed here (no push), so its
-  secret decoding, `cargo-ndk` setup on a fresh Ubuntu runner, and artifact
-  upload steps remain unverified.
+  keystore decoding from secrets, `cargo-ndk` setup on a fresh Ubuntu runner,
+  artifact upload and GitHub release publishing remain unverified in CI. The
+  workflow YAML was parsed locally and the signing, `apksigner` and packaging
+  commands were exercised on Windows with a throwaway keystore.

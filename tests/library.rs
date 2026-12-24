@@ -3,11 +3,11 @@
 mod common;
 
 use common::{big_fixture, build_sample_library, copy_fixture, fixtures_dir};
-use hometunes_server::library::{
+use mymusic_server::library::{
     normalize_for_search, read_cover, scan_folder, search_page, stable_id, Library, SongEntry,
     UNKNOWN_ALBUM, UNKNOWN_ARTIST,
 };
-use hometunes_server::model::Song;
+use mymusic_server::model::Song;
 use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;

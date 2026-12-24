@@ -1,16 +1,16 @@
 //! Integration tests for the Android/mobile bridge (`mobile` module).
 //!
 //! They drive the same `MobileServer` the JNI layer wraps, over a real
-//! loopback listener, and exercise the unchanged HomeTunes API: pairing,
+//! loopback listener, and exercise the unchanged MyMusicServer API: pairing,
 //! `?key=` media links, cover thumbnails, Range streaming, rescan and phone
 //! removal.
 
 mod common;
 
 use common::{build_sample_library, copy_fixture, fixtures_dir};
-use hometunes_server::mobile::{MobileServer, MobileSnapshot};
-use hometunes_server::net::NetworkInfo;
-use hometunes_server::settings::settings_path_in;
+use mymusic_server::mobile::{MobileServer, MobileSnapshot};
+use mymusic_server::net::NetworkInfo;
+use mymusic_server::settings::settings_path_in;
 use reqwest::header::{self, HeaderValue};
 use reqwest::StatusCode;
 use serde_json::{json, Value};
@@ -108,7 +108,7 @@ async fn mobile_server_serves_api_pairing_media_rescan_and_remove_phone() {
         .json()
         .await
         .unwrap();
-    assert_eq!(status["name"], "HomeTunes");
+    assert_eq!(status["name"], "MyMusicServer");
     assert_eq!(status["paired"], false);
 
     // Wrong code is refused and does not pair.

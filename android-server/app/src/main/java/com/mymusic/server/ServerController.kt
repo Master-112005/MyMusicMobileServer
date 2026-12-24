@@ -90,6 +90,11 @@ object ServerController {
         refreshSnapshot()
     }
 
+    fun setPort(port: Int) {
+        NativeBridge.nativeSetPort(port)
+        refreshSnapshot()
+    }
+
     fun rescan() {
         NativeBridge.nativeRescan()
         refreshSnapshot()

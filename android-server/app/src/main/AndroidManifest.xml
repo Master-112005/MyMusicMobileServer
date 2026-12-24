@@ -17,14 +17,14 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <application
-        android:name=".HomeTunesApp"
+        android:name=".MyMusicApp"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:requestLegacyExternalStorage="true"
         android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="true"
-        android:theme="@style/Theme.HomeTunes"
+        android:theme="@style/Theme.MyMusicServer"
         android:usesCleartextTraffic="true">
 
         <activity
@@ -43,7 +43,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Local music streaming server for the HomeTunes/MyMusic phone app" />
+                android:value="Local music streaming server for the MyMusic phone app" />
         </service>
 
         <receiver

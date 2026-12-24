@@ -434,34 +434,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
-name = "hometunes-server"
-version = "0.1.0"
-dependencies = [
- "axum",
- "bytes",
- "hex",
- "http",
- "http-body",
- "image",
- "jni",
- "local-ip-address",
- "lofty",
- "qrcode",
- "rand",
- "reqwest",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "tokio",
- "tokio-util",
- "tower",
- "tower-http 0.7.1",
- "unicode-normalization",
- "walkdir",
-]
-
-[[package]]
 name = "http"
 version = "1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -886,6 +858,34 @@ checksum = "c43bc72de2af4ccf9054523f29f90a5d5358c7fa55b10cbed92de2208ba71191"
 dependencies = [
  "num-traits",
  "pxfm",
+]
+
+[[package]]
+name = "mymusic-server"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "bytes",
+ "hex",
+ "http",
+ "http-body",
+ "image",
+ "jni",
+ "local-ip-address",
+ "lofty",
+ "qrcode",
+ "rand",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tower",
+ "tower-http 0.7.1",
+ "unicode-normalization",
+ "walkdir",
 ]
 
 [[package]]

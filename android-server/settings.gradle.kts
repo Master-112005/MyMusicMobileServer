@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "HomeTunesServer"
+rootProject.name = "MyMusicServer"
 include(":app")

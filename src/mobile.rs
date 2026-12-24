@@ -132,10 +132,10 @@ impl MobileServer {
 
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
-            .thread_name("hometunes-mobile")
+            .thread_name("mymusic-mobile")
             .enable_all()
             .build()
-            .expect("failed to start the HomeTunes mobile runtime");
+            .expect("failed to start the MyMusicServer mobile runtime");
 
         let (command_tx, command_rx) = mpsc::unbounded_channel();
         let actor_core = core.clone();

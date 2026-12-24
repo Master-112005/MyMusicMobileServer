@@ -23,13 +23,13 @@ fun ServerSnapshot.statusDetail(): String = when {
 }
 
 fun ServerSnapshot.notificationTitle(): String = when {
-    isError -> "HomeTunes error"
+    isError -> "MyMusicServer error"
     status == "scanning" -> "Scanning music…"
     status == "streaming" -> "Streaming to ${pairedDevice ?: "phone"}"
     status == "paired" -> "Paired with ${pairedDevice ?: "phone"}"
     status == "waiting_for_phone" -> "Waiting for phone"
-    running -> "HomeTunes server"
-    else -> "HomeTunes stopped"
+    running -> "MyMusicServer running"
+    else -> "MyMusicServer stopped"
 }
 
 fun ServerSnapshot.notificationText(): String {

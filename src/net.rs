@@ -1,6 +1,6 @@
 //! Network discovery, access modes and the incoming-peer allowlist.
 //!
-//! HomeTunes listens only on the laptop's private LAN address and (when
+//! MyMusicServer listens only on the device's private LAN address and (when
 //! available) its Tailscale address. It never binds to a public interface.
 //! Incoming requests are additionally checked so that only loopback, RFC 1918
 //! private LAN, IPv6 private/link-local and Tailscale CGNAT (100.64.0.0/10)

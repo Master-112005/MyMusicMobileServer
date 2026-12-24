@@ -1,4 +1,4 @@
-//! Persistent settings stored in `%APPDATA%\HomeTunes\settings.json`.
+//! Persistent settings stored in `settings.json` under the app data directory.
 //!
 //! Only the SHA-256 hash of a paired client's key is written to disk. The raw
 //! key is returned to the client once and is never stored or logged.
@@ -26,7 +26,7 @@ pub struct PairingSettings {
     pub key_hash: Option<String>,
 }
 
-/// Everything HomeTunes persists between launches.
+/// Everything MyMusicServer persists between launches.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppSettings {
     #[serde(default)]
@@ -64,26 +64,26 @@ impl AppSettings {
     }
 }
 
-/// `%APPDATA%\HomeTunes` on Windows. A harmless fallback is provided for
+/// App data directory (`MyMusicServer`). A harmless fallback is provided for
 /// development and tests on other platforms.
 pub fn data_dir() -> PathBuf {
     if let Some(appdata) = std::env::var_os("APPDATA") {
         if !appdata.is_empty() {
-            return PathBuf::from(appdata).join("HomeTunes");
+            return PathBuf::from(appdata).join("MyMusicServer");
         }
     }
     if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
-        return PathBuf::from(home).join(".config").join("HomeTunes");
+        return PathBuf::from(home).join(".config").join("MyMusicServer");
     }
-    std::env::temp_dir().join("HomeTunes")
+    std::env::temp_dir().join("MyMusicServer")
 }
 
-/// `%LOCALAPPDATA%\HomeTunes` on Windows, for things that should not roam with
+/// Local app data directory, for things that should not roam with
 /// a user profile (the built-in Tailscale node identity and its helper).
 pub fn local_data_dir() -> PathBuf {
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
         if !local.is_empty() {
-            return PathBuf::from(local).join("HomeTunes");
+            return PathBuf::from(local).join("MyMusicServer");
         }
     }
     data_dir()
@@ -94,7 +94,7 @@ pub fn settings_path_in(data_dir: &Path) -> PathBuf {
     data_dir.join(SETTINGS_FILE_NAME)
 }
 
-/// Default settings file path (`%APPDATA%\HomeTunes\settings.json`).
+/// Default settings file path (`MyMusicServer/settings.json`).
 pub fn default_settings_path() -> PathBuf {
     settings_path_in(&data_dir())
 }

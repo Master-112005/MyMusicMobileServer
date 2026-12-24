@@ -107,14 +107,14 @@ class ServerService : Service() {
     private fun acquireLocks() {
         val power = getSystemService(PowerManager::class.java)
         wakeLock = power
-            ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "HomeTunes:server")
+            ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MyMusicServer:server")
             ?.apply {
                 setReferenceCounted(false)
                 acquire()
             }
         val wifi = applicationContext.getSystemService(WifiManager::class.java)
         wifiLock = wifi
-            ?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "HomeTunes:server-wifi")
+            ?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "MyMusicServer:server-wifi")
             ?.apply {
                 setReferenceCounted(false)
                 acquire()
@@ -162,6 +162,7 @@ class ServerService : Service() {
     }
 
     companion object {
+        // Kept from the previous app name so existing installs keep their channel settings.
         const val CHANNEL_ID = "hometunes_server"
         const val NOTIFICATION_ID = 1001
         const val ACTION_START = "com.mymusic.server.action.START"

@@ -1,12 +1,12 @@
 [package]
-name = "hometunes-server"
+name = "mymusic-server"
 version = "0.1.0"
 edition = "2021"
-description = "HomeTunes mobile server - the Rust streaming server shared with the Android app"
+description = "MyMusicServer mobile server - the Rust streaming server shared with the Android app"
 license = "MIT"
 
 [lib]
-name = "hometunes_server"
+name = "mymusic_server"
 path = "src/lib.rs"
 crate-type = ["lib", "cdylib"]
 

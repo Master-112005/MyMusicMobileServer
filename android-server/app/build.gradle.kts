@@ -8,6 +8,9 @@ plugins {
 
 val releaseKeystore: String? = System.getenv("HOMETUNES_KEYSTORE")
 
+val appVersionName = "1.3.0"
+val appVersionCode = 10300
+
 android {
     namespace = "com.mymusic.server"
     compileSdk = 35
@@ -16,8 +19,8 @@ android {
         applicationId = "com.mymusic.server"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
@@ -118,7 +121,7 @@ val skipRustBuild: Boolean =
 
 val cargoBuildAndroid by tasks.registering(Exec::class) {
     group = "rust"
-    description = "Compiles the HomeTunes Rust library for Android with cargo-ndk."
+    description = "Compiles the MyMusicServer Rust library for Android with cargo-ndk."
     workingDir = rootProject.projectDir.parentFile
     onlyIf { !skipRustBuild }
     doFirst {
