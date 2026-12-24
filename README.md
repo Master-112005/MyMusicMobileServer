@@ -78,9 +78,13 @@ it to a phone:
 - **Pair** (running, no phone paired): QR card (or a pairing-unavailable hint),
   large 6-digit code with copy button, lockout countdown/progress, phone
   waiting card and **Stop server**.
-- **Home** (running, at least one phone paired): one connected-phone card per
-  paired phone (up to two), each with its own avatar and remove button, plus
-  song count, **Rescan** and **Stop server**.
+- **Home** (running, at least one phone paired): a **PAIRED PHONES** top row
+  with the slot count and a **+** button while a slot is free; pressing **+**
+  (shown as **×** while open) shows the pairing QR/code card at the top of
+  **Home** so a second phone can be added, and closes automatically when the
+  second phone pairs. Below are one connected-phone card per paired phone (up
+  to two), each with its own avatar and remove button, plus song count,
+  **Rescan** and **Stop server**.
 - Shared error banner with dismiss, toasts for copy/save/remove/stop actions,
   and a dark modal for removing one paired phone.
 
@@ -182,7 +186,11 @@ The app builds both `arm64-v8a` and `armeabi-v7a` native libraries.
    playback works away from home. If Tailscale is active, the home Wi-Fi
    address is still bound.
 5. Once paired, the Home view shows one card per connected phone and the song
-   count; folder path and skipped-file details are in
+   count. While one phone is paired, press the **+** button in the **PAIRED
+   PHONES** row at the top of Home to show the pairing QR code and 6-digit code
+   at the top of Home, then scan or enter it on the second phone; the panel
+   closes automatically when it pairs and **+** disappears when both slots are
+   full. Folder path and skipped-file details are in
    **Settings -> Server details**. **Rescan** picks up songs added while the
    server is running. **Remove phone** on a card asks for confirmation, revokes
    only that phone's key immediately, stops its active streams, leaves any
@@ -222,8 +230,8 @@ Notes:
 values that the workflow reads and validates:
 
 ```kotlin
-val appVersionName = "1.5.0"
-val appVersionCode = 10500
+val appVersionName = "1.6.0"
+val appVersionCode = 10600
 ```
 
 `appVersionCode` must equal `major * 10000 + minor * 100 + patch`. Bump both
@@ -322,7 +330,7 @@ JDK 21, Gradle 8.11.1):
   (address selection, SAF path mapping, two-phone snapshot parsing/status text,
   update manifest parsing and version comparison) and the
   debug APK was assembled with both native libraries packaged and app label
-  `MyMusicServer` (version `1.5.0`, code `10500`).
+  `MyMusicServer` (version `1.6.0`, code `10600`).
 - The Compose UI was compiled for debug and release with the new
   `MyMusicServer` theme, three-view flow and black-glass palette.
 - A signed `assembleRelease` was verified locally with a throwaway keystore:

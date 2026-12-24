@@ -98,9 +98,11 @@ import java.io.File
 import java.text.NumberFormat
 import kotlinx.coroutines.delay
 
+private const val MAX_PAIRED_PHONES = 2
+
 private enum class ScreenView { Setup, Pair, Home }
 private enum class ToastKind { Info, Success, Error }
-private enum class GlyphIcon { Copy, Check, Warning, Info, Refresh, Trash, Play, Stop, Folder, Phone, Close, Settings, Download }
+private enum class GlyphIcon { Copy, Check, Warning, Info, Refresh, Trash, Play, Stop, Folder, Phone, Close, Settings, Download, Plus }
 
 private data class ToastMessage(val id: Long, val text: String, val kind: ToastKind)
 
@@ -165,6 +167,7 @@ fun MyMusicServerScreen() {
     var dismissedError by remember { mutableStateOf<String?>(null) }
     var phoneToRemove by remember { mutableStateOf<PairedPhone?>(null) }
     var showSettings by remember { mutableStateOf(false) }
+    var showAddPhone by remember { mutableStateOf(false) }
     var dismissedUpdatePrompt by remember { mutableStateOf("") }
     val versionName = remember {
         runCatching {
@@ -263,6 +266,12 @@ fun MyMusicServerScreen() {
         !snapshot.running -> ScreenView.Setup
         !snapshot.paired -> ScreenView.Pair
         else -> ScreenView.Home
+    }
+    val pairedCount = snapshot.pairedDevices.size
+    LaunchedEffect(view, pairedCount) {
+        if (view != ScreenView.Home || pairedCount >= MAX_PAIRED_PHONES) {
+            showAddPhone = false
+        }
     }
     val scrollState = rememberScrollState()
     LaunchedEffect(view, showSettings) { scrollState.scrollTo(0) }
@@ -379,6 +388,8 @@ fun MyMusicServerScreen() {
 
                     ScreenView.Home -> HomeView(
                         snapshot = snapshot,
+                        showAddPhone = showAddPhone,
+                        onToggleAddPhone = { showAddPhone = !showAddPhone },
                         onStop = {
                             ServerController.requestStop()
                             showToast("Server stopped.", ToastKind.Info)
@@ -388,6 +399,7 @@ fun MyMusicServerScreen() {
                             showToast("Rescanning music…", ToastKind.Info)
                         },
                         onRemoveDevice = { phoneToRemove = it },
+                        onToast = showToast,
                     )
                 }
             }
@@ -659,6 +671,30 @@ private fun PairView(
     onStop: () -> Unit,
     onToast: (String, ToastKind) -> Unit,
 ) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        PairingCard(
+            snapshot = snapshot,
+            eyebrow = "PAIR YOUR PHONE",
+            onToast = onToast,
+        )
+
+        PairingPhoneCard(snapshot)
+
+        GlassButton(
+            text = "Stop server",
+            onClick = onStop,
+            modifier = Modifier.fillMaxWidth(),
+            icon = GlyphIcon.Stop,
+        )
+    }
+}
+
+@Composable
+private fun PairingCard(
+    snapshot: ServerSnapshot,
+    eyebrow: String,
+    onToast: (String, ToastKind) -> Unit,
+) {
     val clipboard = LocalClipboardManager.current
     val scanning = snapshot.scanning
     val modeBadge = when (snapshot.hostKind) {
@@ -667,7 +703,8 @@ private fun PairView(
         else -> "No network"
     }
     val prettyCode = snapshot.pairingCode.chunked(3).joinToString(" ").ifEmpty { "--- ---" }
-    val locked = snapshot.lockoutSeconds > 0 && !snapshot.paired
+    val locked =
+        snapshot.lockoutSeconds > 0 && snapshot.pairedDevices.size < MAX_PAIRED_PHONES
     val seconds = snapshot.lockoutSeconds
     var lockoutTotal by remember { mutableLongStateOf(0L) }
     LaunchedEffect(seconds) {
@@ -683,125 +720,114 @@ private fun PairView(
         0f
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        GlassCard {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Label(
-                    text = if (scanning) "SCANNING YOUR MUSIC" else "PAIR YOUR PHONE",
-                    modifier = Modifier.weight(1f),
-                )
-                Badge(modeBadge)
-            }
-
-            if (scanning) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(13.dp),
-                        color = MyMusicPalette.ink,
-                        trackColor = MyMusicPalette.line,
-                        strokeWidth = 2.dp,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Scanning your music…",
-                        color = MyMusicPalette.muted,
-                        fontSize = 11.sp,
-                    )
-                }
-            }
-
-            if (snapshot.qrWidth > 0 && snapshot.qrModules.isNotEmpty()) {
-                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color.White)
-                            .padding(10.dp),
-                    ) {
-                        QrCodeView(
-                            width = snapshot.qrWidth,
-                            modules = snapshot.qrModules,
-                            modifier = Modifier.size(196.dp),
-                        )
-                    }
-                }
-            } else {
-                QrUnavailable(
-                    hint = when {
-                        snapshot.lanIp == null && snapshot.tailscaleIp == null && scanning ->
-                            "Waiting for the scan to finish. If no address appears, connect to Wi-Fi or open Tailscale, then stop and refresh the network."
-                        snapshot.lanIp == null && snapshot.tailscaleIp == null ->
-                            "No address is available yet. Connect to Wi-Fi or open Tailscale on this phone, stop the server, then press Refresh network."
-                        else -> "Waiting for an address. Stop the server and press Refresh network."
-                    },
-                )
-            }
-
-            Box(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.align(Alignment.Center),
-                ) {
-                    Text(
-                        text = prettyCode,
-                        color = MyMusicPalette.ink.copy(alpha = if (locked) 0.4f else 1f),
-                        fontSize = 30.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 2.5.sp,
-                        maxLines = 1,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    IconBox(
-                        icon = GlyphIcon.Copy,
-                        onClick = {
-                            if (snapshot.pairingCode.isNotEmpty()) {
-                                clipboard.setText(AnnotatedString(snapshot.pairingCode))
-                                onToast("Pairing code copied.", ToastKind.Success)
-                            }
-                        },
-                        enabled = snapshot.pairingCode.isNotEmpty(),
-                        tint = MyMusicPalette.muted,
-                        boxSize = 30.dp,
-                        glyphSize = 15.dp,
-                        bordered = false,
-                    )
-                }
-            }
-
-            Text(
-                text = if (locked) {
-                    "Too many wrong codes. Pairing is paused for $seconds second${if (seconds == 1L) "" else "s"}; try the new code when the pause ends."
-                } else {
-                    "Scan the QR code with the MyMusic app, or type this 6-digit code."
-                },
-                color = MyMusicPalette.muted,
-                fontSize = 11.sp,
-                lineHeight = 16.sp,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
+    GlassCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Label(
+                text = if (scanning) "SCANNING YOUR MUSIC" else eyebrow,
+                modifier = Modifier.weight(1f),
             )
+            Badge(modeBadge)
+        }
 
-            if (locked) {
-                LockoutBox(seconds = seconds, fraction = fraction)
+        if (scanning) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(13.dp),
+                    color = MyMusicPalette.ink,
+                    trackColor = MyMusicPalette.line,
+                    strokeWidth = 2.dp,
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Scanning your music…",
+                    color = MyMusicPalette.muted,
+                    fontSize = 11.sp,
+                )
             }
         }
 
-        PairingPhoneCard(snapshot)
+        if (snapshot.qrWidth > 0 && snapshot.qrModules.isNotEmpty()) {
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.White)
+                        .padding(10.dp),
+                ) {
+                    QrCodeView(
+                        width = snapshot.qrWidth,
+                        modules = snapshot.qrModules,
+                        modifier = Modifier.size(196.dp),
+                    )
+                }
+            }
+        } else {
+            QrUnavailable(
+                hint = when {
+                    snapshot.lanIp == null && snapshot.tailscaleIp == null && scanning ->
+                        "Waiting for the scan to finish. If no address appears, connect to Wi-Fi or open Tailscale, then stop and refresh the network."
+                    snapshot.lanIp == null && snapshot.tailscaleIp == null ->
+                        "No address is available yet. Connect to Wi-Fi or open Tailscale on this phone, stop the server, then press Refresh network."
+                    else -> "Waiting for an address. Stop the server and press Refresh network."
+                },
+            )
+        }
 
-        GlassButton(
-            text = "Stop server",
-            onClick = onStop,
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.align(Alignment.Center),
+            ) {
+                Text(
+                    text = prettyCode,
+                    color = MyMusicPalette.ink.copy(alpha = if (locked) 0.4f else 1f),
+                    fontSize = 30.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 2.5.sp,
+                    maxLines = 1,
+                )
+                Spacer(Modifier.width(8.dp))
+                IconBox(
+                    icon = GlyphIcon.Copy,
+                    onClick = {
+                        if (snapshot.pairingCode.isNotEmpty()) {
+                            clipboard.setText(AnnotatedString(snapshot.pairingCode))
+                            onToast("Pairing code copied.", ToastKind.Success)
+                        }
+                    },
+                    enabled = snapshot.pairingCode.isNotEmpty(),
+                    tint = MyMusicPalette.muted,
+                    boxSize = 30.dp,
+                    glyphSize = 15.dp,
+                    bordered = false,
+                )
+            }
+        }
+
+        Text(
+            text = if (locked) {
+                "Too many wrong codes. Pairing is paused for $seconds second${if (seconds == 1L) "" else "s"}; try the new code when the pause ends."
+            } else {
+                "Scan the QR code with the MyMusic app, or type this 6-digit code."
+            },
+            color = MyMusicPalette.muted,
+            fontSize = 11.sp,
+            lineHeight = 16.sp,
+            textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth(),
-            icon = GlyphIcon.Stop,
         )
+
+        if (locked) {
+            LockoutBox(seconds = seconds, fraction = fraction)
+        }
     }
 }
 
@@ -953,9 +979,12 @@ private fun LockoutBox(seconds: Long, fraction: Float) {
 @Composable
 private fun HomeView(
     snapshot: ServerSnapshot,
+    showAddPhone: Boolean,
+    onToggleAddPhone: () -> Unit,
     onStop: () -> Unit,
     onRescan: () -> Unit,
     onRemoveDevice: (PairedPhone) -> Unit,
+    onToast: (String, ToastKind) -> Unit,
 ) {
     val phones = snapshot.pairedDevices.ifEmpty {
         listOfNotNull(snapshot.pairedDevice?.let { PairedPhone(0L, it) })
@@ -966,8 +995,47 @@ private fun HomeView(
         snapshot.status == "streaming" -> "Streaming now"
         else -> "Connected"
     }
+    val canAddPhone = phones.size < MAX_PAIRED_PHONES
+    val addingPhone = showAddPhone && canAddPhone
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Label("PAIRED PHONES")
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "${phones.size} of $MAX_PAIRED_PHONES connected",
+                    color = MyMusicPalette.muted,
+                    fontSize = 10.sp,
+                )
+            }
+            if (canAddPhone) {
+                IconBox(
+                    icon = if (addingPhone) GlyphIcon.Close else GlyphIcon.Plus,
+                    onClick = onToggleAddPhone,
+                    tint = if (addingPhone) MyMusicPalette.ink else MyMusicPalette.muted,
+                    boxSize = 32.dp,
+                    glyphSize = 16.dp,
+                    bordered = true,
+                    backgroundTint = if (addingPhone) MyMusicPalette.on else MyMusicPalette.fillSoft,
+                )
+            }
+        }
+
+        if (addingPhone) {
+            PairingCard(
+                snapshot = snapshot,
+                eyebrow = "ADD A PHONE",
+                onToast = onToast,
+            )
+        }
+
         phones.forEachIndexed { index, phone ->
             val name = phone.deviceName.ifBlank { "Phone" }
             ConnectedPhoneCard(
@@ -2499,6 +2567,23 @@ private fun Glyph(
                     color = tint,
                     start = point(18f, 6f),
                     end = point(6f, 18f),
+                    strokeWidth = strokeWidth * s,
+                    cap = StrokeCap.Round,
+                )
+            }
+
+            GlyphIcon.Plus -> {
+                drawLine(
+                    color = tint,
+                    start = point(12f, 5f),
+                    end = point(12f, 19f),
+                    strokeWidth = strokeWidth * s,
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = tint,
+                    start = point(5f, 12f),
+                    end = point(19f, 12f),
                     strokeWidth = strokeWidth * s,
                     cap = StrokeCap.Round,
                 )
