@@ -7,5 +7,6 @@ class MyMusicApp : Application() {
         super.onCreate()
         ServerService.ensureChannel(this)
         ServerController.init(this)
+        AppUpdater.init(this)
     }
 }

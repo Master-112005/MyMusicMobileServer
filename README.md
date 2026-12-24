@@ -58,15 +58,27 @@ MyMusicMobileServer/
 The Compose UI follows the MyMusicServer desktop black-glass design and adapts
 it to a phone:
 
-- **Setup** (stopped): music folder card, network/Tailscale status with the
-  server address and copy button, port editor, runtime-permission and
-  background/startup cards, **Start server** and **Refresh network**.
+- **Header**: a **Settings** gear button sits at the top right of every view.
+- **Settings**: music folder (choose/change/rescan), network/Tailscale status
+  with the copyable server address, port editor, runtime-permission and
+  background/startup cards, **Refresh network**, an **Application update** card
+  (installed/latest version, progress, check/download/install actions), and a
+  **Server details** card (version, status, folder, library/skipped counts,
+  port, Wi-Fi/Tailscale addresses, server address, paired phone). Close with the
+  gear or **Done**.
+- **Updates**: release APKs check `releases/latest/download/update.json`
+  shortly after launch, download in the background into the app cache with
+  SHA-256 verification, and open Android's package installer
+  (requesting install permission through the system setting when needed). The
+  same MyPlayer-style update prompt appears for available and downloaded
+  updates.
+- **Setup** (stopped): compact summary card with the chosen folder, song count,
+  **Start server** and **Server settings**.
 - **Pair** (running, no phone paired): QR card (or a pairing-unavailable hint),
   large 6-digit code with copy button, lockout countdown/progress, phone
   waiting card and **Stop server**.
 - **Home** (running, phone paired): connected-phone card with avatar and
-  remove confirmation, song count, **Rescan**, folder path, skipped-file hint
-  and **Stop server**.
+  remove confirmation, song count, **Rescan** and **Stop server**.
 - Shared error banner with dismiss, toasts for copy/save/remove/stop actions,
   and a dark modal for removing the paired phone.
 
@@ -151,13 +163,13 @@ The app builds both `arm64-v8a` and `armeabi-v7a` native libraries.
    13+, `READ_EXTERNAL_STORAGE` on Android 10-12) and notifications. The app
    also asks to run without battery optimisation; allowing it prevents Android
    from cutting off the server while the screen is off.
-2. **Choose a music folder** opens Android's folder picker. Pick the top folder
-   of your music on internal storage or an SD card. The app converts the SAF
+2. **Settings -> Choose a music folder** opens Android's folder picker. Pick
+   the top folder of your music on internal storage or an SD card. The app converts the SAF
    tree to a real path (`/storage/emulated/0/Music`,
    `/storage/1A2B-3C4D/Music`, ...) and passes it to the Rust scanner.
    Cloud-only document providers have no real path and are rejected with a
    message.
-3. Press **Start server**. The foreground notification shows the address, code
+3. Press **Done** in Settings, then **Start server** on the stopped screen. The foreground notification shows the address, code
    and song count. While no phone is paired, the Pair view shows the QR code,
    the 6-digit code and any lockout countdown.
 4. On the phone running **MyMusic**, scan the QR code or enter the 6-digit code
@@ -165,20 +177,31 @@ The app builds both `arm64-v8a` and `armeabi-v7a` native libraries.
    active on the server phone, advertises the `100.x` Tailscale address so
    playback works away from home. If Tailscale is active, the home Wi-Fi
    address is still bound.
-5. Once paired, the Home view shows the connected phone, song count and folder
-   path. **Rescan** picks up songs added while the server is running.
+5. Once paired, the Home view shows the connected phone and song count;
+   folder path and skipped-file details are in **Settings -> Server details**.
+   **Rescan** picks up songs added while the server is running.
    **Remove phone** asks for confirmation, revokes the paired key immediately
    and rotates the pairing code. **Stop server** closes the listeners and stops
    the foreground service.
 6. Optional: enable **Start after reboot**. After a phone restart (once
    unlocked) the boot receiver starts the server with the saved folder and
    port, if a folder was previously chosen.
+7. **Updates**: open **Settings -> Application update** to check manually or use
+   the automatic startup check. When a newer release is published, the prompt
+   offers **Download now**, then **Install now** after the download finishes;
+   Android asks to allow installs from MyMusicServer the first time. The
+   downloaded APK is cached under the app's private cache directory and exposed
+   to the system installer through a `FileProvider`.
 
 Notes:
 
 - The foreground service uses `foregroundServiceType="specialUse"` with the
   `FOREGROUND_SERVICE_SPECIAL_USE` permission and holds `PARTIAL_WAKE_LOCK` +
   `WIFI_MODE_FULL_HIGH_PERF`. The notification has a **Stop server** action.
+- In-app updates request `REQUEST_INSTALL_PACKAGES`; the cached APK is shared
+  with the system package installer through the `FileProvider` authority
+  `<applicationId>.updates` (`res/xml/update_paths.xml`). Android still
+  verifies the APK's signature against the installed app before replacing it.
 - Tailscale detection looks for `100.64.0.0/10` on `tun*` / `tailscale*` /
   `wg*` interfaces and Android VPN networks; mobile-data CGNAT addresses on
   `rmnet*` interfaces are ignored. Network callbacks and a periodic refresh
@@ -192,8 +215,8 @@ Notes:
 values that the workflow reads and validates:
 
 ```kotlin
-val appVersionName = "1.3.0"
-val appVersionCode = 10300
+val appVersionName = "1.4.0"
+val appVersionCode = 10400
 ```
 
 `appVersionCode` must equal `major * 10000 + minor * 100 + patch`. Bump both
@@ -213,8 +236,8 @@ request and manual **Run workflow**:
 7. verifies a signed APK with `apksigner verify --verbose --print-certs`;
 8. packages the APK and, for signed builds, `update.json` and
    `SHA256SUMS.txt`:
-   - signed: `dist/MyMusicServer-<version>.apk`, `dist/update.json`,
-     `dist/SHA256SUMS.txt`;
+   - signed: `dist/MyMusicServer-<version>.apk`, `dist/update.json`
+     (version, APK URL, SHA-256, notes), `dist/SHA256SUMS.txt`;
    - fallback: `dist/MyMusicServer-<version>-debug.apk`;
 9. uploads `dist/` as the `MyMusicServer-<version>-apk` artifact;
 10. on the repository's **default branch** only, when the build is signed and
@@ -286,10 +309,11 @@ JDK 21, Gradle 8.11.1):
 - `cargo ndk -t arm64-v8a -t armeabi-v7a ... build --release --lib` builds
   `libmymusic_server.so` for both ABIs; all nine
   `Java_com_mymusic_server_NativeBridge_*` JNI symbols are exported.
-- `./gradlew testDebugUnitTest assembleDebug`: **13 Android unit tests passed**
-  (address selection, SAF path mapping, snapshot parsing/status text) and the
+- `./gradlew testDebugUnitTest assembleDebug`: **18 Android unit tests passed**
+  (address selection, SAF path mapping, snapshot parsing/status text, update
+  manifest parsing and version comparison) and the
   debug APK was assembled with both native libraries packaged and app label
-  `MyMusicServer` (version `1.3.0`, code `10300`).
+  `MyMusicServer` (version `1.4.0`, code `10400`).
 - The Compose UI was compiled for debug and release with the new
   `MyMusicServer` theme, three-view flow and black-glass palette.
 - A signed `assembleRelease` was verified locally with a throwaway keystore:
@@ -306,6 +330,12 @@ Not tested here (no Android device/emulator was available):
   service notification/locks, battery-optimisation intent, real Tailscale
   `tun0` detection, real streaming playback from the MyMusic app, and
   auto-start after reboot.
+- The end-to-end Android update flow (automatic check against a real GitHub
+  release, background APK download, `REQUEST_INSTALL_PACKAGES` setting,
+  FileProvider hand-off and package installer) was compiled and unit-tested
+  but not exercised on a physical phone here. Laptop update download/replace
+  was likewise compiled and manifest-checked, not run through a real release
+  installer swap on this machine.
 - The GitHub Actions workflow itself was not executed here (no push), so its
   keystore decoding from secrets, `cargo-ndk` setup on a fresh Ubuntu runner,
   artifact upload and GitHub release publishing remain unverified in CI. The

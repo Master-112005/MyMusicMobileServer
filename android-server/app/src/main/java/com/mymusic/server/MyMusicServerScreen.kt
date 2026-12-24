@@ -10,6 +10,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
@@ -99,7 +100,7 @@ import kotlinx.coroutines.delay
 
 private enum class ScreenView { Setup, Pair, Home }
 private enum class ToastKind { Info, Success, Error }
-private enum class GlyphIcon { Copy, Check, Warning, Info, Refresh, Trash, Play, Stop, Folder, Phone, Close }
+private enum class GlyphIcon { Copy, Check, Warning, Info, Refresh, Trash, Play, Stop, Folder, Phone, Close, Settings, Download }
 
 private data class ToastMessage(val id: Long, val text: String, val kind: ToastKind)
 
@@ -147,6 +148,7 @@ private fun requestBatteryExemption(context: Context) {
 fun MyMusicServerScreen() {
     val context = LocalContext.current
     val snapshot by ServerController.snapshot.collectAsState()
+    val updateStatus by AppUpdater.status.collectAsState()
 
     var refreshTick by remember { mutableIntStateOf(0) }
     val audioGranted = remember(refreshTick) { granted(context, audioPermission()) }
@@ -155,16 +157,40 @@ fun MyMusicServerScreen() {
             granted(context, Manifest.permission.POST_NOTIFICATIONS)
     }
     val batteryIgnored = remember(refreshTick) { isIgnoringBatteryOptimizations(context) }
+    val canInstallUpdates = remember(refreshTick) {
+        AppUpdater.canRequestPackageInstalls(context)
+    }
     var autoStart by remember { mutableStateOf(Prefs.isAutoStartEnabled(context)) }
     var localMessage by remember { mutableStateOf<String?>(null) }
     var dismissedError by remember { mutableStateOf<String?>(null) }
     var showRemoveDialog by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    var dismissedUpdatePrompt by remember { mutableStateOf("") }
+    val versionName = remember {
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        }.getOrNull() ?: "—"
+    }
     var toast by remember { mutableStateOf<ToastMessage?>(null) }
     var toastSeq by remember { mutableLongStateOf(0L) }
 
     val showToast: (String, ToastKind) -> Unit = { message, kind ->
         toastSeq += 1
         toast = ToastMessage(toastSeq, message, kind)
+    }
+
+    val startUpdateInstall: () -> Unit = {
+        when (AppUpdater.install(context)) {
+            InstallResult.Started -> Unit
+            InstallResult.NeedsPermission -> showToast(
+                "Allow installs from MyMusicServer, then return to finish the update.",
+                ToastKind.Info,
+            )
+            InstallResult.Failed -> showToast(
+                "Could not open the update installer. Try again.",
+                ToastKind.Error,
+            )
+        }
     }
 
     LaunchedEffect(toast?.id) {
@@ -188,10 +214,19 @@ fun MyMusicServerScreen() {
         if (missing.isNotEmpty()) permissionsLauncher.launch(missing.toTypedArray())
     }
 
+    // Automatic update check shortly after launch, mirroring MyPlayer.
+    LaunchedEffect(Unit) {
+        delay(1500)
+        AppUpdater.check(false)
+    }
+
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) refreshTick++
+            if (event == Lifecycle.Event.ON_RESUME) {
+                refreshTick++
+                AppUpdater.continuePendingInstall(context)
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -230,7 +265,7 @@ fun MyMusicServerScreen() {
         else -> ScreenView.Home
     }
     val scrollState = rememberScrollState()
-    LaunchedEffect(view) { scrollState.scrollTo(0) }
+    LaunchedEffect(view, showSettings) { scrollState.scrollTo(0) }
 
     val banner = snapshot.error?.takeIf { it != dismissedError } ?: localMessage
 
@@ -272,7 +307,10 @@ fun MyMusicServerScreen() {
                 .padding(top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            ScreenHeader()
+            ScreenHeader(
+                settingsOpen = showSettings,
+                onSettingsClick = { showSettings = !showSettings },
+            )
 
             if (banner != null) {
                 ErrorBanner(
@@ -284,26 +322,18 @@ fun MyMusicServerScreen() {
                 )
             }
 
-            when (view) {
-                ScreenView.Setup -> SetupView(
+            if (showSettings) {
+                SettingsView(
                     snapshot = snapshot,
+                    versionName = versionName,
+                    updateStatus = updateStatus,
+                    canInstallUpdates = canInstallUpdates,
                     audioGranted = audioGranted,
                     notificationsGranted = notificationsGranted,
                     autoStart = autoStart,
                     batteryIgnored = batteryIgnored,
                     onChooseFolder = { folderPicker.launch(null) },
                     onRescan = { ServerController.rescan() },
-                    onStart = {
-                        if (snapshot.folder == null) {
-                            showToast("Choose a music folder first.", ToastKind.Info)
-                        } else {
-                            ServerController.requestStart()
-                        }
-                    },
-                    onRefreshNetwork = {
-                        ServerController.refreshNetworkNow()
-                        showToast("Network refreshed.", ToastKind.Success)
-                    },
                     onSetPort = { port -> ServerController.setPort(port) },
                     onAutoStartChange = { enabled ->
                         autoStart = enabled
@@ -314,30 +344,52 @@ fun MyMusicServerScreen() {
                         val missing = missingPermissions(context)
                         if (missing.isNotEmpty()) permissionsLauncher.launch(missing.toTypedArray())
                     },
+                    onRefreshNetwork = {
+                        ServerController.refreshNetworkNow()
+                        showToast("Network refreshed.", ToastKind.Success)
+                    },
+                    onCheckUpdate = { AppUpdater.check(true) },
+                    onDownloadUpdate = { AppUpdater.download() },
+                    onInstallUpdate = startUpdateInstall,
                     onToast = showToast,
+                    onDone = { showSettings = false },
                 )
+            } else {
+                when (view) {
+                    ScreenView.Setup -> SetupView(
+                        snapshot = snapshot,
+                        onStart = {
+                            if (snapshot.folder == null) {
+                                showToast("Choose a music folder in Settings first.", ToastKind.Info)
+                            } else {
+                                ServerController.requestStart()
+                            }
+                        },
+                        onOpenSettings = { showSettings = true },
+                    )
 
-                ScreenView.Pair -> PairView(
-                    snapshot = snapshot,
-                    onStop = {
-                        ServerController.requestStop()
-                        showToast("Server stopped.", ToastKind.Info)
-                    },
-                    onToast = showToast,
-                )
+                    ScreenView.Pair -> PairView(
+                        snapshot = snapshot,
+                        onStop = {
+                            ServerController.requestStop()
+                            showToast("Server stopped.", ToastKind.Info)
+                        },
+                        onToast = showToast,
+                    )
 
-                ScreenView.Home -> HomeView(
-                    snapshot = snapshot,
-                    onStop = {
-                        ServerController.requestStop()
-                        showToast("Server stopped.", ToastKind.Info)
-                    },
-                    onRescan = {
-                        ServerController.rescan()
-                        showToast("Rescanning music…", ToastKind.Info)
-                    },
-                    onRemovePhone = { showRemoveDialog = true },
-                )
+                    ScreenView.Home -> HomeView(
+                        snapshot = snapshot,
+                        onStop = {
+                            ServerController.requestStop()
+                            showToast("Server stopped.", ToastKind.Info)
+                        },
+                        onRescan = {
+                            ServerController.rescan()
+                            showToast("Rescanning music…", ToastKind.Info)
+                        },
+                        onRemovePhone = { showRemoveDialog = true },
+                    )
+                }
             }
 
             Text(
@@ -371,10 +423,35 @@ fun MyMusicServerScreen() {
             },
         )
     }
+
+    val updatePromptKey = when (updateStatus.state) {
+        AppUpdateState.Available -> "download:${updateStatus.version.orEmpty()}"
+        AppUpdateState.Ready -> "install:${updateStatus.version.orEmpty()}"
+        else -> null
+    }
+    if (updatePromptKey != null && updatePromptKey != dismissedUpdatePrompt) {
+        UpdatePromptDialog(
+            ready = updateStatus.state == AppUpdateState.Ready,
+            version = updateStatus.version.orEmpty(),
+            currentVersion = updateStatus.currentVersion,
+            onLater = { dismissedUpdatePrompt = updatePromptKey },
+            onConfirm = {
+                dismissedUpdatePrompt = updatePromptKey
+                if (updateStatus.state == AppUpdateState.Ready) {
+                    startUpdateInstall()
+                } else {
+                    AppUpdater.download()
+                }
+            },
+        )
+    }
 }
 
 @Composable
-private fun ScreenHeader() {
+private fun ScreenHeader(
+    settingsOpen: Boolean,
+    onSettingsClick: () -> Unit,
+) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -415,11 +492,20 @@ private fun ScreenHeader() {
             modifier = Modifier.weight(1f),
         )
         Text(
-            text = "PHONE SERVER",
+            text = if (settingsOpen) "SETTINGS" else "PHONE SERVER",
             color = MyMusicPalette.faint,
             fontSize = 9.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 1.1.sp,
+        )
+        IconBox(
+            icon = if (settingsOpen) GlyphIcon.Close else GlyphIcon.Settings,
+            onClick = onSettingsClick,
+            tint = if (settingsOpen) MyMusicPalette.ink else MyMusicPalette.muted,
+            boxSize = 32.dp,
+            glyphSize = 16.dp,
+            bordered = true,
+            backgroundTint = if (settingsOpen) MyMusicPalette.on else MyMusicPalette.fillSoft,
         )
     }
 }
@@ -878,7 +964,6 @@ private fun HomeView(
         snapshot.status == "streaming" -> "Streaming now"
         else -> "Connected"
     }
-    val skipped = snapshot.skippedCount
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ConnectedPhoneCard(
@@ -924,17 +1009,6 @@ private fun HomeView(
                     icon = GlyphIcon.Refresh,
                     enabled = !scanning && snapshot.folder != null,
                     compact = true,
-                )
-            }
-
-            FolderLine(snapshot.folder)
-
-            if (skipped > 0) {
-                Text(
-                    text = "${formatCount(skipped)} file${if (skipped == 1) "" else "s"} skipped because ${if (skipped == 1) "it could not" else "they could not"} be read.",
-                    color = MyMusicPalette.muted,
-                    fontSize = 10.5.sp,
-                    lineHeight = 14.sp,
                 )
             }
         }
@@ -1042,21 +1116,102 @@ private fun formatCount(value: Int): String = NumberFormat.getIntegerInstance().
 @Composable
 private fun SetupView(
     snapshot: ServerSnapshot,
+    onStart: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    val folder = snapshot.folder
+    val scanning = snapshot.scanning
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        GlassCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Label(text = "SERVER STOPPED", modifier = Modifier.weight(1f))
+                Text(
+                    text = when {
+                        scanning -> "Scanning…"
+                        folder != null -> "Ready"
+                        else -> "Setup needed"
+                    },
+                    color = MyMusicPalette.faint,
+                    fontSize = 10.sp,
+                )
+            }
+            FolderLine(folder)
+            Text(
+                text = when {
+                    scanning -> "Scanning your music folder…"
+                    folder != null ->
+                        "${formatCount(snapshot.songCount)} ${if (snapshot.songCount == 1) "song" else "songs"} found in your folder. Open Settings for folder, port and Tailscale details."
+                    else -> "Open Settings to choose your music folder, port and Tailscale."
+                },
+                color = MyMusicPalette.muted,
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+            )
+            GlassButton(
+                text = "Start server",
+                onClick = onStart,
+                modifier = Modifier.fillMaxWidth(),
+                icon = GlyphIcon.Play,
+                primary = true,
+                enabled = !scanning,
+            )
+            GlassButton(
+                text = "Server settings",
+                onClick = onOpenSettings,
+                modifier = Modifier.fillMaxWidth(),
+                icon = GlyphIcon.Settings,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsView(
+    snapshot: ServerSnapshot,
+    versionName: String,
+    updateStatus: AppUpdateStatus,
+    canInstallUpdates: Boolean,
     audioGranted: Boolean,
     notificationsGranted: Boolean,
     autoStart: Boolean,
     batteryIgnored: Boolean,
     onChooseFolder: () -> Unit,
     onRescan: () -> Unit,
-    onStart: () -> Unit,
-    onRefreshNetwork: () -> Unit,
     onSetPort: (Int) -> Unit,
     onAutoStartChange: (Boolean) -> Unit,
     onBatteryExemption: () -> Unit,
     onGrantPermissions: () -> Unit,
+    onRefreshNetwork: () -> Unit,
+    onCheckUpdate: () -> Unit,
+    onDownloadUpdate: () -> Unit,
+    onInstallUpdate: () -> Unit,
     onToast: (String, ToastKind) -> Unit,
+    onDone: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Label("MYMUSICSERVER")
+                Text(
+                    text = "Settings",
+                    color = MyMusicPalette.ink,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            GlassButton(text = "Done", onClick = onDone, compact = true)
+        }
+
         FolderCard(
             snapshot = snapshot,
             onChooseFolder = onChooseFolder,
@@ -1083,19 +1238,334 @@ private fun SetupView(
         )
 
         GlassButton(
-            text = "Start server",
-            onClick = onStart,
-            modifier = Modifier.fillMaxWidth(),
-            icon = GlyphIcon.Play,
-            primary = true,
-            enabled = !snapshot.scanning,
-        )
-        GlassButton(
             text = "Refresh network",
             onClick = onRefreshNetwork,
             modifier = Modifier.fillMaxWidth(),
             icon = GlyphIcon.Refresh,
         )
+
+        UpdateCard(
+            status = updateStatus,
+            canInstallUpdates = canInstallUpdates,
+            onCheck = onCheckUpdate,
+            onDownload = onDownloadUpdate,
+            onInstall = onInstallUpdate,
+        )
+
+        DetailsCard(snapshot = snapshot, versionName = versionName)
+    }
+}
+
+@Composable
+private fun DetailsCard(snapshot: ServerSnapshot, versionName: String) {
+    val skipped = snapshot.skippedCount
+    val library = buildString {
+        append(formatCount(snapshot.songCount))
+        append(if (snapshot.songCount == 1) " song" else " songs")
+        if (skipped > 0) {
+            append(" · ")
+            append(formatCount(skipped))
+            append(" skipped")
+        }
+    }
+    GlassCard {
+        Label("SERVER DETAILS")
+        DetailRow("Version", versionName)
+        DetailRow("Status", snapshot.statusTitle())
+        DetailRow("Music folder", snapshot.folder ?: "Not chosen")
+        DetailRow("Library", library)
+        DetailRow("Port", snapshot.port.toString())
+        DetailRow("Wi-Fi address", snapshot.lanIp ?: "Not detected")
+        DetailRow("Tailscale address", snapshot.tailscaleIp ?: "Not detected")
+        DetailRow("Server address", snapshot.url ?: "Not available yet")
+        DetailRow("Paired phone", snapshot.pairedDevice ?: "None")
+    }
+}
+
+@Composable
+private fun DetailRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = label,
+            color = MyMusicPalette.muted,
+            fontSize = 10.5.sp,
+            modifier = Modifier.weight(0.8f),
+        )
+        SelectionContainer(Modifier.weight(1.2f)) {
+            Text(
+                text = value,
+                color = MyMusicPalette.ink,
+                fontSize = 10.5.sp,
+                lineHeight = 14.sp,
+                textAlign = TextAlign.End,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun UpdateCard(
+    status: AppUpdateStatus,
+    canInstallUpdates: Boolean,
+    onCheck: () -> Unit,
+    onDownload: () -> Unit,
+    onInstall: () -> Unit,
+) {
+    val state = status.state
+    val current = status.currentVersion.takeIf { it.isNotBlank() }?.let(::versionLabel) ?: "—"
+    val latest = status.version?.takeIf { it.isNotBlank() }?.let(::versionLabel)
+    val badge = when (state) {
+        AppUpdateState.Idle -> "Not checked"
+        AppUpdateState.Checking -> "Checking…"
+        AppUpdateState.Available -> "Update available"
+        AppUpdateState.Downloading -> "Downloading…"
+        AppUpdateState.Ready -> "Ready"
+        AppUpdateState.Error -> "Check failed"
+        AppUpdateState.Current -> "Up to date"
+    }
+    val message = when (state) {
+        AppUpdateState.Idle -> "Check for the newest MyMusicServer release."
+        AppUpdateState.Checking -> "Checking for updates…"
+        AppUpdateState.Available -> status.message ?: "${latest ?: "A new version"} is available."
+        AppUpdateState.Downloading -> "${latest ?: "Update"} — ${status.percent.coerceIn(0, 100)}% downloaded."
+        AppUpdateState.Ready -> status.message ?: "${latest ?: "Update"} is ready. Open the installer to finish."
+        AppUpdateState.Error -> status.message
+            ?: "Couldn't check for updates. Check your connection and try again."
+        AppUpdateState.Current -> "You're up to date (${latest ?: current})."
+    }
+
+    GlassCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Label("APPLICATION UPDATE", Modifier.weight(1f))
+            Badge(badge)
+        }
+        DetailRow("Installed", current)
+        if (latest != null) DetailRow("Latest", latest)
+
+        when (state) {
+            AppUpdateState.Checking -> UpdateProgressBar(null)
+            AppUpdateState.Downloading -> UpdateProgressBar(status.percent)
+            AppUpdateState.Ready -> UpdateProgressBar(100)
+            else -> Unit
+        }
+
+        Text(
+            text = message,
+            color = MyMusicPalette.muted,
+            fontSize = 10.5.sp,
+            lineHeight = 15.sp,
+        )
+
+        when (state) {
+            AppUpdateState.Available -> GlassButton(
+                text = "Download update",
+                onClick = onDownload,
+                modifier = Modifier.fillMaxWidth(),
+                icon = GlyphIcon.Download,
+                primary = true,
+            )
+
+            AppUpdateState.Downloading -> GlassButton(
+                text = "Downloading ${status.percent.coerceIn(0, 100)}%…",
+                onClick = {},
+                modifier = Modifier.fillMaxWidth(),
+                icon = GlyphIcon.Download,
+                enabled = false,
+            )
+
+            AppUpdateState.Ready -> {
+                GlassButton(
+                    text = if (canInstallUpdates) "Install update" else "Allow installs & update",
+                    onClick = onInstall,
+                    modifier = Modifier.fillMaxWidth(),
+                    icon = if (canInstallUpdates) GlyphIcon.Check else GlyphIcon.Download,
+                    primary = true,
+                )
+                if (!canInstallUpdates) {
+                    Text(
+                        text = "Android needs permission to install updates from MyMusicServer. You'll be taken to the system setting, then returned here to finish.",
+                        color = MyMusicPalette.muted,
+                        fontSize = 10.sp,
+                        lineHeight = 14.sp,
+                    )
+                }
+            }
+
+            AppUpdateState.Checking -> GlassButton(
+                text = "Checking…",
+                onClick = {},
+                modifier = Modifier.fillMaxWidth(),
+                icon = GlyphIcon.Refresh,
+                enabled = false,
+            )
+
+            AppUpdateState.Error -> GlassButton(
+                text = "Try again",
+                onClick = onCheck,
+                modifier = Modifier.fillMaxWidth(),
+                icon = GlyphIcon.Refresh,
+            )
+
+            else -> GlassButton(
+                text = "Check for updates",
+                onClick = onCheck,
+                modifier = Modifier.fillMaxWidth(),
+                icon = GlyphIcon.Refresh,
+            )
+        }
+    }
+}
+
+@Composable
+private fun UpdateProgressBar(progress: Int?) {
+    val shape = RoundedCornerShape(50)
+    if (progress != null) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(shape)
+                .background(MyMusicPalette.fillSoft)
+                .border(1.dp, MyMusicPalette.lineSoft, shape),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(progress.coerceIn(0, 100) / 100f)
+                    .height(6.dp)
+                    .clip(shape)
+                    .background(Brush.horizontalGradient(listOf(Color(0xFFD4D4D4), Color.White))),
+            )
+        }
+    } else {
+        val transition = rememberInfiniteTransition(label = "updateProgress")
+        val shift by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1150, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "updateShift",
+        )
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(shape)
+                .background(MyMusicPalette.fillSoft)
+                .border(1.dp, MyMusicPalette.lineSoft, shape),
+        ) {
+            val barWidth = size.width * 0.38f
+            val start = -barWidth + (size.width + barWidth) * shift
+            drawRoundRect(
+                color = Color.White,
+                topLeft = Offset(start, 0f),
+                size = Size(barWidth, size.height),
+                cornerRadius = CornerRadius(size.height / 2f, size.height / 2f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun UpdatePromptDialog(
+    ready: Boolean,
+    version: String,
+    currentVersion: String,
+    onLater: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    Dialog(onDismissRequest = onLater) {
+        val shape = RoundedCornerShape(20.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(MyMusicPalette.modal)
+                .border(1.dp, MyMusicPalette.line, shape)
+                .padding(horizontal = 16.dp, vertical = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(MyMusicPalette.on),
+                contentAlignment = Alignment.Center,
+            ) {
+                Glyph(
+                    icon = if (ready) GlyphIcon.Check else GlyphIcon.Download,
+                    tint = MyMusicPalette.ink,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Text(
+                text = if (ready) "UPDATE READY" else "UPDATE AVAILABLE",
+                color = MyMusicPalette.faint,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.sp,
+            )
+            Text(
+                text = if (ready) "Install to finish updating" else "A new MyMusicServer is ready",
+                color = MyMusicPalette.ink,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = versionLabel(version),
+                color = MyMusicPalette.ink,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = if (ready) {
+                    "The download is finished. Open the installer now to update MyMusicServer — it only takes a few seconds."
+                } else {
+                    "Download it now and keep using MyMusicServer while it downloads. You can also get it later from Settings."
+                },
+                color = MyMusicPalette.muted,
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+                textAlign = TextAlign.Center,
+            )
+            if (currentVersion.isNotBlank()) {
+                Text(
+                    text = "Installed ${versionLabel(currentVersion)}",
+                    color = MyMusicPalette.faint,
+                    fontSize = 10.sp,
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                GlassButton(
+                    text = "Later",
+                    onClick = onLater,
+                    modifier = Modifier.weight(1f),
+                )
+                GlassButton(
+                    text = if (ready) "Install now" else "Download now",
+                    onClick = onConfirm,
+                    modifier = Modifier.weight(1f),
+                    primary = true,
+                )
+            }
+        }
     }
 }
 
@@ -1957,6 +2427,53 @@ private fun Glyph(
                     strokeWidth = strokeWidth * s,
                     cap = StrokeCap.Round,
                 )
+            }
+
+            GlyphIcon.Settings -> {
+                drawCircle(
+                    color = tint,
+                    radius = 3.1f * s,
+                    center = point(12f, 12f),
+                    style = stroke,
+                )
+                drawCircle(
+                    color = tint,
+                    radius = 6.6f * s,
+                    center = point(12f, 12f),
+                    style = stroke,
+                )
+                for (angle in listOf(0f, 45f, 90f, 135f)) {
+                    val radians = Math.toRadians(angle.toDouble())
+                    val dx = kotlin.math.cos(radians).toFloat()
+                    val dy = kotlin.math.sin(radians).toFloat()
+                    drawLine(
+                        color = tint,
+                        start = point(12f + dx * 6.6f, 12f + dy * 6.6f),
+                        end = point(12f + dx * 8.7f, 12f + dy * 8.7f),
+                        strokeWidth = strokeWidth * s,
+                        cap = StrokeCap.Round,
+                    )
+                    drawLine(
+                        color = tint,
+                        start = point(12f - dx * 6.6f, 12f - dy * 6.6f),
+                        end = point(12f - dx * 8.7f, 12f - dy * 8.7f),
+                        strokeWidth = strokeWidth * s,
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
+
+            GlyphIcon.Download -> {
+                val path = Path().apply {
+                    moveTo(12f * s, 4f * s)
+                    lineTo(12f * s, 15f * s)
+                    moveTo(8f * s, 11f * s)
+                    lineTo(12f * s, 15f * s)
+                    lineTo(16f * s, 11f * s)
+                    moveTo(5f * s, 19.5f * s)
+                    lineTo(19f * s, 19.5f * s)
+                }
+                drawPath(path, color = tint, style = stroke)
             }
 
             GlyphIcon.Close -> {

@@ -8,8 +8,8 @@ plugins {
 
 val releaseKeystore: String? = System.getenv("HOMETUNES_KEYSTORE")
 
-val appVersionName = "1.3.0"
-val appVersionCode = 10300
+val appVersionName = "1.4.0"
+val appVersionCode = 10400
 
 android {
     namespace = "com.mymusic.server"

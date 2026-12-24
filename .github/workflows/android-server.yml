@@ -193,13 +193,15 @@ jobs:
           if [ "$SIGNED" = "true" ]; then
             cp "$APK" "dist/MyMusicServer-$VERSION.apk"
             notes=$(git log --pretty=format:'- %s' -15)
+            sha256=$(sha256sum "dist/MyMusicServer-$VERSION.apk" | awk '{print $1}')
             jq -n \
               --arg version "$VERSION" \
               --arg apk "MyMusicServer-$VERSION.apk" \
               --arg apkUrl "https://github.com/$REPO/releases/download/v$VERSION/MyMusicServer-$VERSION.apk" \
+              --arg sha256 "$sha256" \
               --arg notes "$notes" \
               --arg publishedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-              '{version: $version, apk: $apk, apkUrl: $apkUrl, notes: $notes, publishedAt: $publishedAt}' \
+              '{version: $version, apk: $apk, apkUrl: $apkUrl, sha256: $sha256, notes: $notes, publishedAt: $publishedAt}' \
               > dist/update.json
             (cd dist && sha256sum "MyMusicServer-$VERSION.apk" > SHA256SUMS.txt)
           else
