@@ -105,6 +105,17 @@ object ServerController {
         refreshSnapshot()
     }
 
+    /** Remove one paired phone by snapshot id; other phones stay paired. */
+    fun removeDevice(id: Long) {
+        if (id > 0L) {
+            NativeBridge.nativeRemoveDevice(id)
+        } else {
+            // Legacy snapshots without device ids only ever had one phone.
+            NativeBridge.nativeRemovePhone()
+        }
+        refreshSnapshot()
+    }
+
     /** Ask the foreground service to start scanning and serving. */
     fun requestStart() {
         val context = appContext ?: return

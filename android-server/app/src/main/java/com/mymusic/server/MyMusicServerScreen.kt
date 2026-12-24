@@ -163,7 +163,7 @@ fun MyMusicServerScreen() {
     var autoStart by remember { mutableStateOf(Prefs.isAutoStartEnabled(context)) }
     var localMessage by remember { mutableStateOf<String?>(null) }
     var dismissedError by remember { mutableStateOf<String?>(null) }
-    var showRemoveDialog by remember { mutableStateOf(false) }
+    var phoneToRemove by remember { mutableStateOf<PairedPhone?>(null) }
     var showSettings by remember { mutableStateOf(false) }
     var dismissedUpdatePrompt by remember { mutableStateOf("") }
     val versionName = remember {
@@ -387,7 +387,7 @@ fun MyMusicServerScreen() {
                             ServerController.rescan()
                             showToast("Rescanning music…", ToastKind.Info)
                         },
-                        onRemovePhone = { showRemoveDialog = true },
+                        onRemoveDevice = { phoneToRemove = it },
                     )
                 }
             }
@@ -412,13 +412,14 @@ fun MyMusicServerScreen() {
         )
     }
 
-    if (showRemoveDialog) {
+    val removingPhone = phoneToRemove
+    if (removingPhone != null) {
         ConfirmRemoveDialog(
-            deviceName = snapshot.pairedDevice ?: "Phone",
-            onDismiss = { showRemoveDialog = false },
+            deviceName = removingPhone.deviceName,
+            onDismiss = { phoneToRemove = null },
             onConfirm = {
-                showRemoveDialog = false
-                ServerController.removePhone()
+                phoneToRemove = null
+                ServerController.removeDevice(removingPhone.id)
                 showToast("Phone removed. A new pairing code is ready.", ToastKind.Success)
             },
         )
@@ -625,7 +626,7 @@ private fun ConfirmRemoveDialog(
             )
             Spacer(Modifier.height(7.dp))
             Text(
-                text = "$deviceName will be signed out immediately, its active streams will stop, and a new pairing code will be created.",
+                text = "$deviceName will be signed out immediately and its active streams will stop. Any other paired phone stays connected, and a new pairing code will be created.",
                 color = MyMusicPalette.muted,
                 fontSize = 12.sp,
                 lineHeight = 18.sp,
@@ -846,7 +847,7 @@ private fun QrUnavailable(hint: String) {
 
 @Composable
 private fun PairingPhoneCard(snapshot: ServerSnapshot) {
-    val device = snapshot.pairedDevice
+    val device = snapshot.pairedNames.ifEmpty { null }
     val scanning = snapshot.scanning
     val tone = when {
         device != null -> MyMusicPalette.green
@@ -954,10 +955,11 @@ private fun HomeView(
     snapshot: ServerSnapshot,
     onStop: () -> Unit,
     onRescan: () -> Unit,
-    onRemovePhone: () -> Unit,
+    onRemoveDevice: (PairedPhone) -> Unit,
 ) {
-    val device = snapshot.pairedDevice ?: "Phone"
-    val initial = device.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "P"
+    val phones = snapshot.pairedDevices.ifEmpty {
+        listOfNotNull(snapshot.pairedDevice?.let { PairedPhone(0L, it) })
+    }
     val scanning = snapshot.scanning
     val statusText = when {
         scanning -> "Connected · scanning library"
@@ -966,12 +968,20 @@ private fun HomeView(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        ConnectedPhoneCard(
-            device = device,
-            initial = initial,
-            statusText = statusText,
-            onRemovePhone = onRemovePhone,
-        )
+        phones.forEachIndexed { index, phone ->
+            val name = phone.deviceName.ifBlank { "Phone" }
+            ConnectedPhoneCard(
+                label = if (phones.size > 1) {
+                    "CONNECTED PHONE ${index + 1} OF ${phones.size}"
+                } else {
+                    "CONNECTED PHONE"
+                },
+                device = name,
+                initial = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "P",
+                statusText = statusText,
+                onRemovePhone = { onRemoveDevice(phone) },
+            )
+        }
 
         GlassCard {
             Row(
@@ -1024,6 +1034,7 @@ private fun HomeView(
 
 @Composable
 private fun ConnectedPhoneCard(
+    label: String,
     device: String,
     initial: String,
     statusText: String,
@@ -1055,7 +1066,7 @@ private fun ConnectedPhoneCard(
             )
         }
         Column(Modifier.weight(1f)) {
-            Label("CONNECTED PHONE")
+            Label(label)
             Spacer(Modifier.height(2.dp))
             Text(
                 text = device,
@@ -1278,7 +1289,7 @@ private fun DetailsCard(snapshot: ServerSnapshot, versionName: String) {
         DetailRow("Wi-Fi address", snapshot.lanIp ?: "Not detected")
         DetailRow("Tailscale address", snapshot.tailscaleIp ?: "Not detected")
         DetailRow("Server address", snapshot.url ?: "Not available yet")
-        DetailRow("Paired phone", snapshot.pairedDevice ?: "None")
+        DetailRow("Paired phones", snapshot.pairedNames.ifEmpty { "None" })
     }
 }
 

@@ -10,6 +10,7 @@ use crate::api;
 use crate::core::Core;
 use crate::library::{scan_folder, ScanResult};
 use crate::net::{bind_error_message, pairing_uri, server_url, NetworkInfo};
+use crate::pairing::PairedDevice;
 use axum::serve;
 use serde::{Deserialize, Serialize};
 use std::net::{Ipv4Addr, SocketAddr};
@@ -56,7 +57,10 @@ pub struct MobileSnapshot {
     pub qr_width: usize,
     pub qr_modules: String,
     pub paired: bool,
+    /// First paired phone's name, kept for older UI/notification callers.
     pub paired_device: Option<String>,
+    /// Every paired phone (id + name, never keys); at most two.
+    pub paired_devices: Vec<PairedDevice>,
     pub song_count: usize,
     pub skipped_count: usize,
     pub library_version: u64,
@@ -82,6 +86,7 @@ enum Command {
     Stop,
     Rescan,
     RemovePhone,
+    RemoveDevice(u64),
     Shutdown,
 }
 
@@ -189,12 +194,21 @@ impl MobileServer {
         self.send(Command::RemovePhone);
     }
 
+    /// Remove one paired phone by id, leaving any other paired phone alone.
+    pub fn remove_device(&self, id: u64) {
+        self.send(Command::RemoveDevice(id));
+    }
+
     /// A consistent snapshot of the server state for the UI and notification.
     pub fn snapshot(&self) -> MobileSnapshot {
         let view = self.view.lock().unwrap_or_else(PoisonError::into_inner);
         let (song_count, skipped_count, library_version) = self.core.library_counts();
         let port = view.port;
-        let code = self.core.pairing_code();
+        let (code, paired_devices) = self.core.pairing_snapshot();
+        let paired = !paired_devices.is_empty();
+        let paired_device = paired_devices
+            .first()
+            .map(|device| device.device_name.clone());
         let host = view.network.tailscale_ip.or(view.network.lan_ip);
         let host_kind = if view.network.tailscale_ip.is_some() {
             "tailscale"
@@ -217,7 +231,7 @@ impl MobileServer {
             "stopped"
         } else if self.core.active_streams() > 0 {
             "streaming"
-        } else if self.core.is_paired() {
+        } else if paired {
             "paired"
         } else {
             "waiting_for_phone"
@@ -254,8 +268,9 @@ impl MobileServer {
             pairing_uri: uri,
             qr_width,
             qr_modules,
-            paired: self.core.is_paired(),
-            paired_device: self.core.paired_device(),
+            paired,
+            paired_device,
+            paired_devices,
             song_count,
             skipped_count,
             library_version,
@@ -466,6 +481,10 @@ impl Actor {
             Command::Stop => self.command_stop(),
             Command::Rescan => self.command_rescan(),
             Command::RemovePhone => match self.core.remove_phone() {
+                Ok(()) => {}
+                Err(message) => self.edit_view(|view| view.error = Some(message)),
+            },
+            Command::RemoveDevice(id) => match self.core.remove_device(id) {
                 Ok(()) => {}
                 Err(message) => self.edit_view(|view| view.error = Some(message)),
             },

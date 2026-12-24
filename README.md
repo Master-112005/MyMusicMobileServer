@@ -42,8 +42,9 @@ MyMusicMobileServer/
 - Shows a 6-digit pairing code, a QR code and the deep link
   `hometunes://pair?host=...&port=...&code=...`. The `hometunes://` URI scheme
   is kept as a protocol contract with existing MyMusic clients.
-- Enforces the one-phone rule, key hashing, 5-attempt lockout/code rotation
-  and immediate key revocation on **Remove phone**.
+- Enforces the two-phone limit, key hashing, 5-attempt lockout/code rotation
+  and immediate per-phone key revocation on **Remove phone** (the other paired
+  phone stays connected).
 - Prefers the Tailscale `100.64.0.0/10` address when Tailscale is active on the
   phone, otherwise the home Wi-Fi address. Listeners follow network changes
   while the server is running. There is no built-in Tailscale sidecar; the
@@ -64,7 +65,7 @@ it to a phone:
   background/startup cards, **Refresh network**, an **Application update** card
   (installed/latest version, progress, check/download/install actions), and a
   **Server details** card (version, status, folder, library/skipped counts,
-  port, Wi-Fi/Tailscale addresses, server address, paired phone). Close with the
+  port, Wi-Fi/Tailscale addresses, server address, paired phones). Close with the
   gear or **Done**.
 - **Updates**: release APKs check `releases/latest/download/update.json`
   shortly after launch, download in the background into the app cache with
@@ -77,10 +78,11 @@ it to a phone:
 - **Pair** (running, no phone paired): QR card (or a pairing-unavailable hint),
   large 6-digit code with copy button, lockout countdown/progress, phone
   waiting card and **Stop server**.
-- **Home** (running, phone paired): connected-phone card with avatar and
-  remove confirmation, song count, **Rescan** and **Stop server**.
+- **Home** (running, at least one phone paired): one connected-phone card per
+  paired phone (up to two), each with its own avatar and remove button, plus
+  song count, **Rescan** and **Stop server**.
 - Shared error banner with dismiss, toasts for copy/save/remove/stop actions,
-  and a dark modal for removing the paired phone.
+  and a dark modal for removing one paired phone.
 
 ## Requirements
 
@@ -173,16 +175,19 @@ The app builds both `arm64-v8a` and `armeabi-v7a` native libraries.
    and song count. While no phone is paired, the Pair view shows the QR code,
    the 6-digit code and any lockout countdown.
 4. On the phone running **MyMusic**, scan the QR code or enter the 6-digit code
-   to pair. The server listens on the Wi-Fi address and, when Tailscale is
+   to pair. Up to two phones can pair at once; each successful pairing gets its
+   own key and rotates the code, and a third phone is refused with
+   `409 already_paired` until one is removed. The server listens on the Wi-Fi address and, when Tailscale is
    active on the server phone, advertises the `100.x` Tailscale address so
    playback works away from home. If Tailscale is active, the home Wi-Fi
    address is still bound.
-5. Once paired, the Home view shows the connected phone and song count;
-   folder path and skipped-file details are in **Settings -> Server details**.
-   **Rescan** picks up songs added while the server is running.
-   **Remove phone** asks for confirmation, revokes the paired key immediately
-   and rotates the pairing code. **Stop server** closes the listeners and stops
-   the foreground service.
+5. Once paired, the Home view shows one card per connected phone and the song
+   count; folder path and skipped-file details are in
+   **Settings -> Server details**. **Rescan** picks up songs added while the
+   server is running. **Remove phone** on a card asks for confirmation, revokes
+   only that phone's key immediately, stops its active streams, leaves any
+   other phone connected and rotates the pairing code. **Stop server** closes
+   the listeners and stops the foreground service.
 6. Optional: enable **Start after reboot**. After a phone restart (once
    unlocked) the boot receiver starts the server with the saved folder and
    port, if a folder was previously chosen.
@@ -207,7 +212,9 @@ Notes:
   `rmnet*` interfaces are ignored. Network callbacks and a periodic refresh
   update the bindings without restarting the server.
 - Settings and pairing state are stored in the app's private files directory
-  (`settings.json`); only the key hash is saved, never the raw key.
+  (`settings.json`); each paired phone's name and key hash are saved under
+  `pairing.devices`, never raw keys. Older single-phone pairing files are
+  migrated automatically on load.
 
 ## Versioning, signing and GitHub Actions
 
@@ -215,8 +222,8 @@ Notes:
 values that the workflow reads and validates:
 
 ```kotlin
-val appVersionName = "1.4.0"
-val appVersionCode = 10400
+val appVersionName = "1.5.0"
+val appVersionCode = 10500
 ```
 
 `appVersionCode` must equal `major * 10000 + minor * 100 + patch`. Bump both
@@ -300,20 +307,22 @@ Do not commit keystores, `.b64` files or passwords.
 Tested locally on Windows (Rust 1.100.1, NDK 27.2.12479018, cargo-ndk 4.1.2,
 JDK 21, Gradle 8.11.1):
 
-- `cargo test`: **56 tests passed** - 22 unit tests, 18 API integration tests,
+- `cargo test`: **59 tests passed** - 24 unit tests, 19 API integration tests,
   13 library tests (including the Windows junction test) and 3 mobile-bridge
-  integration tests exercising pairing, `?key=` stream/cover links, Range
-  requests, rescan, network changes, Tailscale preference, settings restore and
-  Remove phone. The mobile bridge test expects the `"MyMusicServer"` server
-  name and the unchanged `hometunes://` pairing URI.
+  integration tests exercising two-phone pairing, third-phone rejection,
+  `?key=` stream/cover links, Range requests, rescan, network changes,
+  Tailscale preference, settings restore and per-phone removal. The mobile
+  bridge test expects the `"MyMusicServer"` server name and the unchanged
+  `hometunes://` pairing URI.
 - `cargo ndk -t arm64-v8a -t armeabi-v7a ... build --release --lib` builds
-  `libmymusic_server.so` for both ABIs; all nine
-  `Java_com_mymusic_server_NativeBridge_*` JNI symbols are exported.
-- `./gradlew testDebugUnitTest assembleDebug`: **18 Android unit tests passed**
-  (address selection, SAF path mapping, snapshot parsing/status text, update
-  manifest parsing and version comparison) and the
+  `libmymusic_server.so` for both ABIs; all ten
+  `Java_com_mymusic_server_NativeBridge_*` JNI symbols (including
+  `nativeRemoveDevice`) are exported.
+- `./gradlew testDebugUnitTest assembleDebug`: **20 Android unit tests passed**
+  (address selection, SAF path mapping, two-phone snapshot parsing/status text,
+  update manifest parsing and version comparison) and the
   debug APK was assembled with both native libraries packaged and app label
-  `MyMusicServer` (version `1.4.0`, code `10400`).
+  `MyMusicServer` (version `1.5.0`, code `10500`).
 - The Compose UI was compiled for debug and release with the new
   `MyMusicServer` theme, three-view flow and black-glass palette.
 - A signed `assembleRelease` was verified locally with a throwaway keystore:

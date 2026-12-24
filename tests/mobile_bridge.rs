@@ -141,14 +141,52 @@ async fn mobile_server_serves_api_pairing_media_rescan_and_remove_phone() {
         .to_owned();
     assert_eq!(key.len(), 64);
 
-    let paired = wait_for(&server, "paired snapshot", |snapshot| snapshot.paired).await;
+    let paired = wait_for(&server, "paired snapshot", |snapshot| {
+        snapshot.paired && snapshot.paired_devices.len() == 1
+    })
+    .await;
     assert_eq!(paired.status, "paired");
     assert_eq!(paired.paired_device.as_deref(), Some("Pixel 9"));
+    assert_eq!(paired.paired_devices[0].device_name, "Pixel 9");
+    let first_id = paired.paired_devices[0].id;
+    assert!(first_id > 0);
 
-    // One-phone rule: a second phone gets 409 already_paired.
+    // Pairing rotates the code, and a second phone can use the fresh code.
+    let second_code = paired.pairing_code;
     let response = client
         .post(format!("{base}/api/v1/pair"))
-        .json(&json!({ "code": paired.pairing_code, "device_name": "Another Phone" }))
+        .json(&json!({ "code": second_code, "device_name": "Another Phone" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let second_key = response.json::<Value>().await.unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(second_key.len(), 64);
+    assert_ne!(second_key, key);
+
+    let both = wait_for(&server, "second phone in snapshot", |snapshot| {
+        snapshot.paired_devices.len() == 2
+    })
+    .await;
+    assert_eq!(
+        both
+            .paired_devices
+            .iter()
+            .map(|device| device.device_name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Pixel 9", "Another Phone"]
+    );
+    assert_ne!(both.paired_devices[0].id, both.paired_devices[1].id);
+
+    // Both slots full: a third phone gets 409 already_paired, even with the
+    // current code.
+    assert_ne!(both.pairing_code, second_code);
+    let response = client
+        .post(format!("{base}/api/v1/pair"))
+        .json(&json!({ "code": both.pairing_code, "device_name": "Third Phone" }))
         .send()
         .await
         .unwrap();
@@ -157,6 +195,13 @@ async fn mobile_server_serves_api_pairing_media_rescan_and_remove_phone() {
         response.json::<Value>().await.unwrap()["error"],
         "already_paired"
     );
+    let response = client
+        .get(format!("{base}/api/v1/songs"))
+        .bearer_auth(&second_key)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
 
     // Library listing needs the key.
     let response = client
@@ -269,16 +314,20 @@ async fn mobile_server_serves_api_pairing_media_rescan_and_remove_phone() {
     assert!(rescanned.library_version > paired.library_version);
     assert!(rescanned.error.is_none());
 
-    // Remove Phone revokes the key immediately and generates a fresh code.
-    server.remove_phone();
-    let removed = wait_for(&server, "phone removal", |snapshot| !snapshot.paired).await;
-    assert_eq!(removed.phase, "running");
-    assert_eq!(removed.status, "waiting_for_phone");
-    assert_eq!(removed.pairing_code.len(), 6);
-    assert!(removed
-        .pairing_code
-        .bytes()
-        .all(|byte| byte.is_ascii_digit()));
+    // Remove one phone by id: its key is revoked immediately while the other
+    // phone stays paired, keeps its key and can keep streaming.
+    let code_before_remove = both.pairing_code;
+    server.remove_device(first_id);
+    let one_left = wait_for(&server, "first phone removal", |snapshot| {
+        snapshot.paired && snapshot.paired_devices.len() == 1
+    })
+    .await;
+    assert_eq!(one_left.phase, "running");
+    assert_eq!(one_left.status, "paired");
+    assert_eq!(one_left.paired_device.as_deref(), Some("Another Phone"));
+    assert_eq!(one_left.paired_devices[0].device_name, "Another Phone");
+    assert_ne!(one_left.pairing_code, code_before_remove);
+    assert!(one_left.pairing_code.len() == 6);
     let response = client
         .get(format!("{base}/api/v1/songs"))
         .bearer_auth(&key)
@@ -292,6 +341,49 @@ async fn mobile_server_serves_api_pairing_media_rescan_and_remove_phone() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let response = client
+        .get(format!("{base}/api/v1/songs"))
+        .bearer_auth(&second_key)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = client
+        .get(format!("{stream_path}?key={second_key}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.bytes().await.unwrap().len() as u64, midnight_size);
+
+    // Remove Phone (legacy "remove all") revokes the remaining key too and
+    // generates a fresh code.
+    server.remove_phone();
+    let removed = wait_for(&server, "phone removal", |snapshot| !snapshot.paired).await;
+    assert_eq!(removed.phase, "running");
+    assert_eq!(removed.status, "waiting_for_phone");
+    assert!(removed.paired_devices.is_empty());
+    assert_eq!(removed.pairing_code.len(), 6);
+    assert!(removed
+        .pairing_code
+        .bytes()
+        .all(|byte| byte.is_ascii_digit()));
+    assert_ne!(removed.pairing_code, one_left.pairing_code);
+    for removed_key in [&key, &second_key] {
+        let response = client
+            .get(format!("{base}/api/v1/songs"))
+            .bearer_auth(removed_key)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        let response = client
+            .get(format!("{stream_path}?key={removed_key}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
 
     // Stop closes the listeners.
     server.stop();

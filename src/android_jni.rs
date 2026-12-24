@@ -8,7 +8,7 @@ use crate::mobile::MobileServer;
 use crate::net::{is_private_lan_ipv4, is_tailscale_ipv4, NetworkInfo};
 use crate::settings::settings_path_in;
 use jni::objects::{JClass, JString};
-use jni::sys::jstring;
+use jni::sys::{jlong, jstring};
 use jni::JNIEnv;
 use std::net::Ipv4Addr;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -170,11 +170,24 @@ pub extern "system" fn Java_com_mymusic_server_NativeBridge_nativeRescan(
     with_server(|server| server.rescan());
 }
 
-/// `nativeRemovePhone()` - revoke the paired phone's key and rotate the code.
+/// `nativeRemovePhone()` - revoke every paired phone's key and rotate the code.
 #[no_mangle]
 pub extern "system" fn Java_com_mymusic_server_NativeBridge_nativeRemovePhone(
     _env: JNIEnv,
     _class: JClass,
 ) {
     with_server(|server| server.remove_phone());
+}
+
+/// `nativeRemoveDevice(id)` - revoke one paired phone by its snapshot id.
+#[no_mangle]
+pub extern "system" fn Java_com_mymusic_server_NativeBridge_nativeRemoveDevice(
+    _env: JNIEnv,
+    _class: JClass,
+    id: jlong,
+) {
+    let Ok(id) = u64::try_from(id) else {
+        return;
+    };
+    with_server(|server| server.remove_device(id));
 }

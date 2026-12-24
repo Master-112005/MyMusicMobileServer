@@ -19,7 +19,9 @@ class ServerSnapshotTest {
               "pairing_code":"123456",
               "pairing_uri":"hometunes://pair?host=100.64.1.2&port=8080&code=123456",
               "qr_width":2,"qr_modules":"1011",
-              "paired":true,"paired_device":"Pixel 9","song_count":42,"skipped_count":3,
+              "paired":true,"paired_device":"Pixel 9",
+              "paired_devices":[{"id":7,"device_name":"Pixel 9"},{"id":8,"device_name":"Tablet"}],
+              "song_count":42,"skipped_count":3,
               "library_version":7,"lockout_seconds":0,"active_streams":1
             }
         """.trimIndent()
@@ -42,6 +44,11 @@ class ServerSnapshotTest {
         assertEquals("1011", snapshot.qrModules)
         assertTrue(snapshot.paired)
         assertEquals("Pixel 9", snapshot.pairedDevice)
+        assertEquals(
+            listOf(PairedPhone(7L, "Pixel 9"), PairedPhone(8L, "Tablet")),
+            snapshot.pairedDevices,
+        )
+        assertEquals("Pixel 9, Tablet", snapshot.pairedNames)
         assertEquals(42, snapshot.songCount)
         assertEquals(3, snapshot.skippedCount)
         assertEquals(7L, snapshot.libraryVersion)
@@ -70,7 +77,7 @@ class ServerSnapshotTest {
               "error":null,"folder":null,"port":0,"host":null,"host_kind":"none",
               "url":null,"lan_ip":null,"tailscale_ip":null,"pairing_code":"654321",
               "pairing_uri":null,"qr_width":3,"qr_modules":"101","paired":false,
-              "paired_device":null,"song_count":-4,"skipped_count":0,
+              "paired_device":null,"paired_devices":[],"song_count":-4,"skipped_count":0,
               "library_version":1,"lockout_seconds":12,"active_streams":0
             }
         """.trimIndent()
@@ -79,6 +86,7 @@ class ServerSnapshotTest {
         assertNull(snapshot.folder)
         assertNull(snapshot.host)
         assertNull(snapshot.pairedDevice)
+        assertTrue(snapshot.pairedDevices.isEmpty())
         assertEquals(8080, snapshot.port)
         assertEquals(0, snapshot.qrWidth)
         assertEquals("", snapshot.qrModules)
@@ -103,5 +111,36 @@ class ServerSnapshotTest {
         )
         assertEquals("Paired with Pixel 9", snapshot.notificationTitle())
         assertEquals("192.168.1.20:8080 · Code 123456 · 7 songs", snapshot.notificationText())
+    }
+
+    @Test
+    fun legacySnapshotWithoutDeviceListStillShowsThePairedPhone() {
+        val json = """
+            {
+              "phase":"running","status":"paired","running":true,"scanning":false,
+              "paired":true,"paired_device":"Old Phone","song_count":2,
+              "library_version":1,"lockout_seconds":0,"active_streams":0
+            }
+        """.trimIndent()
+        val snapshot = ServerSnapshot.parse(json)
+        assertEquals("Old Phone", snapshot.pairedDevice)
+        assertEquals(listOf(PairedPhone(0L, "Old Phone")), snapshot.pairedDevices)
+        assertEquals("Old Phone", snapshot.pairedNames)
+    }
+
+    @Test
+    fun twoPairedPhonesAreShownTogether() {
+        val snapshot = ServerSnapshot(
+            status = "paired",
+            paired = true,
+            pairedDevice = "Pixel 9",
+            pairedDevices = listOf(
+                PairedPhone(3L, "Pixel 9"),
+                PairedPhone(4L, "Tablet"),
+            ),
+        )
+        assertEquals("Pixel 9, Tablet", snapshot.pairedNames)
+        assertEquals("Paired with Pixel 9, Tablet", snapshot.notificationTitle())
+        assertTrue(snapshot.statusDetail().contains("Pixel 9, Tablet"))
     }
 }

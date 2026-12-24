@@ -1,12 +1,14 @@
 //! HTTP API (`/api/v1`) built with axum.
 //!
 //! Public endpoints: `GET /status`, `POST /pair`. Every other endpoint requires
-//! `Authorization: Bearer <key>`. The media endpoints (`/stream` and `/cover`)
-//! also accept `?key=<key>` because `<audio>` and `<img>` elements cannot set
-//! request headers; they send CORS headers so a webview can use them directly.
-//! Audio is served by tower-http's `ServeFile` (Range support, 64 KiB chunked
-//! reads); a thin body wrapper aborts in-flight streams as soon as the paired
-//! phone is removed.
+//! `Authorization: Bearer <key>`. Up to two phones can be paired at once; each
+//! phone has its own key and `DELETE /pair` removes only the calling phone.
+//! The media endpoints (`/stream` and `/cover`) also accept `?key=<key>`
+//! because `<audio>` and `<img>` elements cannot set request headers; they
+//! send CORS headers so a webview can use them directly. Audio is served by
+//! tower-http's `ServeFile` (Range support, 64 KiB chunked reads); a thin body
+//! wrapper aborts in-flight streams as soon as the phone that opened them is
+//! removed.
 
 use crate::core::{Core, UnpairError};
 use crate::library::{read_cover, CoverData};
@@ -15,7 +17,7 @@ use crate::model::{
     SERVER_NAME, SERVER_VERSION,
 };
 use crate::net::is_allowed_peer;
-use crate::pairing::PairError;
+use crate::pairing::{PairError, MAX_PAIRED_DEVICES};
 use axum::body::Body;
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{ConnectInfo, Path as AxumPath, Query, Request, State};
@@ -309,7 +311,9 @@ async fn pair(
         Err(PairError::AlreadyPaired) => ApiError::new(
             StatusCode::CONFLICT,
             "already_paired",
-            "This server is already paired with a phone. Remove the phone before pairing another.",
+            format!(
+                "This server is already paired with {MAX_PAIRED_DEVICES} phones. Remove a phone before pairing another."
+            ),
         )
         .into_response(),
         Err(PairError::WrongCode) => ApiError::new(
@@ -463,9 +467,10 @@ impl Drop for StreamGuard {
 }
 
 /// Wraps tower-http's file body. Before every chunk it checks whether the
-/// pairing epoch that authorized this stream is still current. Removing the
-/// phone changes the epoch, so in-flight downloads end at the next poll and the
-/// stream guard is released immediately.
+/// paired-client id (epoch) that authorized this stream is still paired.
+/// Removing that phone changes its id, so its in-flight downloads end at the
+/// next poll and the stream guard is released immediately while the other
+/// phone's streams keep playing.
 struct GuardedBody<B> {
     inner: B,
     core: Arc<Core>,

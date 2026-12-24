@@ -38,4 +38,7 @@ object NativeBridge {
 
     @JvmStatic
     external fun nativeRemovePhone()
+
+    @JvmStatic
+    external fun nativeRemoveDevice(id: Long)
 }
