@@ -2,7 +2,9 @@ name: Android Server
 
 on:
   push:
+    branches: [main]
   pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -218,7 +220,7 @@ jobs:
           retention-days: 30
 
       - name: Publish the GitHub release
-        if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch && steps.gradle.outputs.signed == 'true'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && steps.gradle.outputs.signed == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
