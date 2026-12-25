@@ -22,7 +22,9 @@ class ServerSnapshotTest {
               "paired":true,"paired_device":"Pixel 9",
               "paired_devices":[{"id":7,"device_name":"Pixel 9"},{"id":8,"device_name":"Tablet"}],
               "song_count":42,"skipped_count":3,
-              "library_version":7,"lockout_seconds":0,"active_streams":1
+              "library_version":7,"lockout_seconds":0,"active_streams":1,
+              "cpu_percent":4.25,"memory_bytes":52428800,
+              "memory_total_bytes":8589934592,"memory_percent":0.61
             }
         """.trimIndent()
         val snapshot = ServerSnapshot.parse(json)
@@ -53,6 +55,34 @@ class ServerSnapshotTest {
         assertEquals(3, snapshot.skippedCount)
         assertEquals(7L, snapshot.libraryVersion)
         assertEquals(1, snapshot.activeStreams)
+        assertEquals(4.25f, snapshot.cpuPercent, 0.0001f)
+        assertEquals(52_428_800L, snapshot.memoryBytes)
+        assertEquals(8_589_934_592L, snapshot.memoryTotalBytes)
+        assertEquals(0.61f, snapshot.memoryPercent, 0.0001f)
+    }
+
+    @Test
+    fun missingOrInvalidMetricsFallBackToZero() {
+        val json = """
+            {
+              "phase":"running","status":"paired","running":true,
+              "cpu_percent":"not-a-number","memory_bytes":-5,
+              "memory_total_bytes":-1,"memory_percent":250.0,
+              "active_streams":-2
+            }
+        """.trimIndent()
+        val snapshot = ServerSnapshot.parse(json)
+        assertEquals(0f, snapshot.cpuPercent, 0f)
+        assertEquals(0L, snapshot.memoryBytes)
+        assertEquals(0L, snapshot.memoryTotalBytes)
+        assertEquals(100f, snapshot.memoryPercent, 0f)
+        assertEquals(0, snapshot.activeStreams)
+
+        val legacy = ServerSnapshot.parse("""{"phase":"running","running":true}""")
+        assertEquals(0f, legacy.cpuPercent, 0f)
+        assertEquals(0L, legacy.memoryBytes)
+        assertEquals(0L, legacy.memoryTotalBytes)
+        assertEquals(0f, legacy.memoryPercent, 0f)
     }
 
     @Test

@@ -11,7 +11,9 @@
 
 pub mod api;
 pub mod core;
+pub mod covers;
 pub mod library;
+pub mod metrics;
 pub mod mobile;
 pub mod model;
 pub mod net;

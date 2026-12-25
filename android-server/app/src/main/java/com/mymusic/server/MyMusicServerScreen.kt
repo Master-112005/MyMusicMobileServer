@@ -54,8 +54,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,6 +75,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -96,15 +99,29 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.io.File
 import java.text.NumberFormat
+import java.util.Locale
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlin.math.floor
+import kotlin.math.log10
+import kotlin.math.pow
 
 private const val MAX_PAIRED_PHONES = 2
+private const val USAGE_HISTORY_POINTS = 72
+private const val USAGE_SAMPLE_MS = 500L
 
 private enum class ScreenView { Setup, Pair, Home }
 private enum class ToastKind { Info, Success, Error }
 private enum class GlyphIcon { Copy, Check, Warning, Info, Refresh, Trash, Play, Stop, Folder, Phone, Close, Settings, Download, Plus }
 
 private data class ToastMessage(val id: Long, val text: String, val kind: ToastKind)
+
+private data class UsageSample(
+    val cpuPercent: Float,
+    val memoryBytes: Long,
+    val activeStreams: Int,
+    val running: Boolean,
+)
 
 private fun audioPermission(): String =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -1051,6 +1068,8 @@ private fun HomeView(
             )
         }
 
+        UsageGraphCard(snapshot)
+
         GlassCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1097,6 +1116,253 @@ private fun HomeView(
             modifier = Modifier.fillMaxWidth(),
             icon = GlyphIcon.Stop,
         )
+    }
+}
+
+@Composable
+private fun UsageGraphCard(snapshot: ServerSnapshot) {
+    val history = remember { mutableStateListOf<UsageSample>() }
+    val latest by rememberUpdatedState(snapshot)
+
+    LaunchedEffect(Unit) {
+        fun record() {
+            val current = latest
+            history.add(
+                UsageSample(
+                    cpuPercent = current.cpuPercent.coerceIn(0f, 100f),
+                    memoryBytes = current.memoryBytes.coerceAtLeast(0L),
+                    activeStreams = current.activeStreams.coerceAtLeast(0),
+                    running = current.running,
+                ),
+            )
+            while (history.size > USAGE_HISTORY_POINTS) history.removeAt(0)
+        }
+        record()
+        while (isActive) {
+            delay(USAGE_SAMPLE_MS)
+            record()
+        }
+    }
+
+    val current = history.lastOrNull()
+    GlassCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Label(text = "LIVE SERVER USAGE", modifier = Modifier.weight(1f))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                StatusDot(color = MyMusicPalette.violet, size = 6.dp, pulsing = true)
+                Text(
+                    text = "Live",
+                    color = MyMusicPalette.muted,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+        val plotShape = RoundedCornerShape(12.dp)
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(122.dp)
+                .clip(plotShape)
+                .background(Color.Black.copy(alpha = 0.22f))
+                .border(1.dp, MyMusicPalette.lineSoft, plotShape),
+        ) {
+            drawUsageGraph(history)
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            UsageLegendItem(
+                color = MyMusicPalette.green,
+                label = "CPU",
+                value = current?.let { formatUsagePercent(it.cpuPercent) } ?: "—",
+                modifier = Modifier.weight(1f),
+            )
+            UsageLegendItem(
+                color = MyMusicPalette.blue,
+                label = "Memory",
+                value = current?.let { formatUsageBytes(it.memoryBytes) } ?: "—",
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            UsageLegendItem(
+                color = MyMusicPalette.amber,
+                label = "Active streams",
+                value = current?.activeStreams?.toString() ?: "—",
+                modifier = Modifier.weight(1f),
+            )
+            UsageLegendItem(
+                color = MyMusicPalette.violet,
+                label = "Server running",
+                value = current?.let { if (it.running) "Running" else "Stopped" } ?: "—",
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun UsageLegendItem(
+    color: Color,
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(11.dp)
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(color),
+            )
+            Text(
+                text = label,
+                color = MyMusicPalette.muted,
+                fontSize = 9.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Text(
+            text = value,
+            color = MyMusicPalette.ink,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 16.dp),
+        )
+    }
+}
+
+private fun DrawScope.drawUsageGraph(samples: List<UsageSample>) {
+    val padX = 8.dp.toPx()
+    val padY = 9.dp.toPx()
+    val plotWidth = (size.width - padX * 2f).coerceAtLeast(1f)
+    val plotHeight = (size.height - padY * 2f).coerceAtLeast(1f)
+
+    // Dashed guide lines at the top, middle and bottom of the plot.
+    val dash = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 4.dp.toPx()), 0f)
+    repeat(3) { line ->
+        val y = padY + plotHeight * line / 2f
+        drawLine(
+            color = Color.White.copy(alpha = 0.07f),
+            start = Offset(padX, y),
+            end = Offset(padX + plotWidth, y),
+            strokeWidth = 1.dp.toPx(),
+            pathEffect = dash,
+        )
+    }
+    if (samples.isEmpty()) return
+
+    // Every line auto-scales to its own recent peak so small readings stay readable.
+    val cpuPeak = samples.maxOf { it.cpuPercent.toDouble() }
+    val memoryPeakMb = samples.maxOf { it.memoryBytes } / 1048576.0
+    val streamsPeak = samples.maxOf { it.activeStreams.toDouble() }
+    val cpuMax = minOf(100.0, maxOf(5.0, niceCeiling(maxOf(cpuPeak * 1.25, 5.0))))
+    val memoryMax = niceCeiling(maxOf(memoryPeakMb * 1.25, 4.0))
+    val streamsMax = maxOf(4.0, niceCeiling(streamsPeak * 1.25))
+
+    val count = samples.size
+    val stepX = plotWidth / (USAGE_HISTORY_POINTS - 1).coerceAtLeast(1)
+    val startX = padX + plotWidth - (count - 1) * stepX
+
+    fun paint(
+        color: Color,
+        max: Double,
+        step: Boolean = false,
+        value: (UsageSample) -> Double,
+    ) {
+        if (!(max > 0.0)) return
+        fun pointX(index: Int): Float = startX + index * stepX
+        fun pointY(sample: UsageSample): Float {
+            val fraction = (value(sample) / max).coerceIn(0.0, 1.0).toFloat()
+            return padY + plotHeight - fraction * plotHeight
+        }
+        if (count == 1) {
+            drawCircle(
+                color = color,
+                radius = 2.2.dp.toPx(),
+                center = Offset(pointX(0), pointY(samples[0])),
+            )
+            return
+        }
+        val path = Path()
+        path.moveTo(pointX(0), pointY(samples[0]))
+        for (index in 1 until count) {
+            val x = pointX(index)
+            if (step) {
+                path.lineTo(x, pointY(samples[index - 1]))
+                path.lineTo(x, pointY(samples[index]))
+            } else {
+                path.lineTo(x, pointY(samples[index]))
+            }
+        }
+        drawPath(
+            path = path,
+            color = color,
+            style = Stroke(
+                width = 1.8.dp.toPx(),
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round,
+            ),
+        )
+        val last = count - 1
+        drawCircle(
+            color = color,
+            radius = 2.2.dp.toPx(),
+            center = Offset(pointX(last), pointY(samples[last])),
+        )
+    }
+
+    paint(MyMusicPalette.violet, 100.0, step = true) { if (it.running) 100.0 else 0.0 }
+    paint(MyMusicPalette.amber, streamsMax) { it.activeStreams.toDouble() }
+    paint(MyMusicPalette.blue, memoryMax) { it.memoryBytes / 1048576.0 }
+    paint(MyMusicPalette.green, cpuMax) { it.cpuPercent.toDouble() }
+}
+
+private fun niceCeiling(value: Double): Double {
+    if (!(value > 0.0)) return 1.0
+    val exponent = floor(log10(value))
+    val base = 10.0.pow(exponent)
+    val fraction = value / base
+    val nice = when {
+        fraction <= 1.0 -> 1.0
+        fraction <= 2.0 -> 2.0
+        fraction <= 2.5 -> 2.5
+        fraction <= 5.0 -> 5.0
+        else -> 10.0
+    }
+    return nice * base
+}
+
+private fun formatUsagePercent(value: Float): String =
+    String.format(Locale.US, "%.1f%%", value.coerceIn(0f, 100f))
+
+private fun formatUsageBytes(bytes: Long): String {
+    val value = bytes.coerceAtLeast(0L)
+    return when {
+        value >= 1_073_741_824L -> String.format(Locale.US, "%.2f GB", value / 1_073_741_824.0)
+        value >= 1_048_576L -> String.format(Locale.US, "%.1f MB", value / 1_048_576.0)
+        value >= 1024L -> String.format(Locale.US, "%.0f KB", value / 1024.0)
+        else -> "$value B"
     }
 }
 

@@ -34,6 +34,10 @@ data class ServerSnapshot(
     val libraryVersion: Long = 0,
     val lockoutSeconds: Long = 0,
     val activeStreams: Int = 0,
+    val cpuPercent: Float = 0f,
+    val memoryBytes: Long = 0L,
+    val memoryTotalBytes: Long = 0L,
+    val memoryPercent: Float = 0f,
 ) {
     val isError: Boolean get() = phase == "error"
 
@@ -89,9 +93,16 @@ data class ServerSnapshot(
                     libraryVersion = root.optLong("library_version", 0),
                     lockoutSeconds = root.optLong("lockout_seconds", 0),
                     activeStreams = root.optInt("active_streams", 0).coerceAtLeast(0),
+                    cpuPercent = root.finiteFloat("cpu_percent").coerceIn(0f, 100f),
+                    memoryBytes = root.optLong("memory_bytes", 0L).coerceAtLeast(0L),
+                    memoryTotalBytes = root.optLong("memory_total_bytes", 0L).coerceAtLeast(0L),
+                    memoryPercent = root.finiteFloat("memory_percent").coerceIn(0f, 100f),
                 )
             }.getOrElse { ServerSnapshot() }
         }
+
+        private fun JSONObject.finiteFloat(key: String): Float =
+            optDouble(key, 0.0).toFloat().takeIf { it.isFinite() } ?: 0f
 
         private fun JSONObject.nullableString(key: String): String? {
             if (!has(key) || isNull(key)) return null

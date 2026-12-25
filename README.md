@@ -49,6 +49,12 @@ MyMusicMobileServer/
   phone, otherwise the home Wi-Fi address. Listeners follow network changes
   while the server is running. There is no built-in Tailscale sidecar; the
   Android Tailscale app provides the VPN interface.
+- Reuses cached tag metadata for unchanged files on rescans and restarts
+  (`library-index.json` next to the settings file), keeps recently served
+  covers/thumbnails in a bounded in-memory cache with ETag revalidation, and
+  gzip-compresses JSON library pages when the client supports it.
+- Shows a live usage graph on Home for server CPU, memory, active streams and
+  running state.
 - Runs in a foreground service with a partial wake lock and a high-performance
   Wi-Fi lock, keeps the server state in its notification, offers an optional
   **Start after reboot** switch and guides the user to disable battery
@@ -83,8 +89,10 @@ it to a phone:
   (shown as **×** while open) shows the pairing QR/code card at the top of
   **Home** so a second phone can be added, and closes automatically when the
   second phone pairs. Below are one connected-phone card per paired phone (up
-  to two), each with its own avatar and remove button, plus song count,
-  **Rescan** and **Stop server**.
+  to two), each with its own avatar and remove button, a **Live server usage**
+  graph (CPU, memory, active streams and server running state as separate
+  coloured lines, with a colour legend and latest readings underneath), then
+  the song count, **Rescan** and **Stop server**.
 - Shared error banner with dismiss, toasts for copy/save/remove/stop actions,
   and a dark modal for removing one paired phone.
 
@@ -230,8 +238,8 @@ Notes:
 values that the workflow reads and validates:
 
 ```kotlin
-val appVersionName = "1.6.0"
-val appVersionCode = 10600
+val appVersionName = "1.7.0"
+val appVersionCode = 10700
 ```
 
 `appVersionCode` must equal `major * 10000 + minor * 100 + patch`. Bump both
@@ -315,13 +323,15 @@ Do not commit keystores, `.b64` files or passwords.
 Tested locally on Windows (Rust 1.100.1, NDK 27.2.12479018, cargo-ndk 4.1.2,
 JDK 21, Gradle 8.11.1):
 
-- `cargo test`: **59 tests passed** - 24 unit tests, 19 API integration tests,
-  13 library tests (including the Windows junction test) and 3 mobile-bridge
+- `cargo test`: **66 tests passed** - 27 unit tests, 19 API integration tests,
+  13 library tests (including the Windows junction test), 3 mobile-bridge
   integration tests exercising two-phone pairing, third-phone rejection,
   `?key=` stream/cover links, Range requests, rescan, network changes,
-  Tailscale preference, settings restore and per-phone removal. The mobile
-  bridge test expects the `"MyMusicServer"` server name and the unchanged
-  `hometunes://` pairing URI.
+  Tailscale preference, settings restore and per-phone removal, and 4
+  performance tests covering unchanged-file reuse, the saved scan index,
+  gzip-compressed library pages, cover caching/ETag revalidation and stream
+  cancellation after removal. The mobile bridge test expects the
+  `"MyMusicServer"` server name and the unchanged `hometunes://` pairing URI.
 - `cargo ndk -t arm64-v8a -t armeabi-v7a ... build --release --lib` builds
   `libmymusic_server.so` for both ABIs; all ten
   `Java_com_mymusic_server_NativeBridge_*` JNI symbols (including
@@ -330,7 +340,7 @@ JDK 21, Gradle 8.11.1):
   (address selection, SAF path mapping, two-phone snapshot parsing/status text,
   update manifest parsing and version comparison) and the
   debug APK was assembled with both native libraries packaged and app label
-  `MyMusicServer` (version `1.6.0`, code `10600`).
+  `MyMusicServer` (version `1.7.0`, code `10700`).
 - The Compose UI was compiled for debug and release with the new
   `MyMusicServer` theme, three-view flow and black-glass palette.
 - A signed `assembleRelease` was verified locally with a throwaway keystore:

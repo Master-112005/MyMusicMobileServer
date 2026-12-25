@@ -8,7 +8,8 @@
 
 use crate::api;
 use crate::core::Core;
-use crate::library::{scan_folder, ScanResult};
+use crate::library::ScanResult;
+use crate::metrics::{ResourceUsage, UsageSampler};
 use crate::net::{bind_error_message, pairing_uri, server_url, NetworkInfo};
 use crate::pairing::PairedDevice;
 use axum::serve;
@@ -31,7 +32,7 @@ pub enum MobilePhase {
 }
 
 /// Snapshot handed to the Android UI as JSON. New fields are additive.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MobileSnapshot {
     /// `stopped`, `running` or `error`.
     pub phase: String,
@@ -66,6 +67,14 @@ pub struct MobileSnapshot {
     pub library_version: u64,
     pub lockout_seconds: u64,
     pub active_streams: usize,
+    /// Server process CPU use as a percentage of total machine capacity (0-100).
+    pub cpu_percent: f32,
+    /// Resident memory of the server process in bytes.
+    pub memory_bytes: u64,
+    /// Total physical memory of the device in bytes (0 when unreadable).
+    pub memory_total_bytes: u64,
+    /// Resident memory of the server process as a percentage of total RAM (0-100).
+    pub memory_percent: f32,
 }
 
 struct MobileView {
@@ -118,6 +127,8 @@ pub struct MobileServer {
     view: Arc<Mutex<MobileView>>,
     commands: mpsc::UnboundedSender<Command>,
     runtime: Option<Runtime>,
+    /// Samples process CPU/memory each time the UI asks for a snapshot.
+    usage: Mutex<UsageSampler>,
 }
 
 impl MobileServer {
@@ -137,6 +148,9 @@ impl MobileServer {
 
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
+            // Tag reading, cover decoding and file checks use blocking threads;
+            // a burst must not stall scans or requests.
+            .max_blocking_threads(32)
             .thread_name("mymusic-mobile")
             .enable_all()
             .build()
@@ -154,6 +168,7 @@ impl MobileServer {
             view,
             commands: command_tx,
             runtime: Some(runtime),
+            usage: Mutex::new(UsageSampler::new()),
         })
     }
 
@@ -246,6 +261,11 @@ impl MobileServer {
             .lockout_remaining()
             .map(whole_seconds_remaining)
             .unwrap_or(0);
+        let usage: ResourceUsage = self
+            .usage
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .sample();
 
         MobileSnapshot {
             phase: phase.to_owned(),
@@ -276,6 +296,10 @@ impl MobileServer {
             library_version,
             lockout_seconds,
             active_streams: self.core.active_streams(),
+            cpu_percent: usage.cpu_percent.clamp(0.0, 100.0),
+            memory_bytes: usage.memory_bytes,
+            memory_total_bytes: usage.memory_total_bytes,
+            memory_percent: usage.memory_percent().clamp(0.0, 100.0),
         }
     }
 
@@ -586,8 +610,9 @@ impl Actor {
 
         let events = self.events.clone();
         let scan_root = folder;
+        let core = self.core.clone();
         tokio::spawn(async move {
-            let scan_task = tokio::task::spawn_blocking(move || scan_folder(&scan_root));
+            let scan_task = tokio::task::spawn_blocking(move || core.scan(&scan_root));
             let result = tokio::select! {
                 _ = token.cancelled() => return,
                 joined = scan_task => match joined {
@@ -640,8 +665,9 @@ impl Actor {
         });
 
         let events = self.events.clone();
+        let core = self.core.clone();
         tokio::spawn(async move {
-            let scan_task = tokio::task::spawn_blocking(move || scan_folder(&folder));
+            let scan_task = tokio::task::spawn_blocking(move || core.scan(&folder));
             let result = tokio::select! {
                 _ = token.cancelled() => return,
                 joined = scan_task => match joined {
@@ -811,6 +837,16 @@ mod tests {
             .qr_modules
             .chars()
             .all(|module| module == '0' || module == '1'));
+        assert!((0.0..=100.0).contains(&snapshot.cpu_percent));
+        assert!((0.0..=100.0).contains(&snapshot.memory_percent));
+        if snapshot.memory_total_bytes > 0 {
+            assert!(snapshot.memory_bytes <= snapshot.memory_total_bytes);
+        }
+        let json = server.snapshot_json();
+        assert!(json.contains("\"cpu_percent\""));
+        assert!(json.contains("\"memory_bytes\""));
+        assert!(json.contains("\"memory_total_bytes\""));
+        assert!(json.contains("\"memory_percent\""));
     }
 
     #[test]
